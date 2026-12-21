@@ -16,7 +16,7 @@ The application searches scholarly APIs, normalizes/merges bibliographic records
 
 - `src/researchlib/app.py`: core stateless application facade shared by MCP and CLI (no MCP SDK dependency).
 - `src/researchlib/mcp_server.py`: thin MCP stdio server registering the 7 public MCP tools over `app.py`.
-- `src/researchlib/cli.py` & `formatting.py`: researcher-first Typer CLI (`text`, `markdown`, `bibtex`, `json`) over `app.py`.
+- `src/researchlib/cli.py`, `interactive.py`, & `formatting.py`: researcher-first Typer CLI (`text`, `markdown`, `bibtex`, `json`) and TTY interactive wizard (`questionary`) over `app.py`.
 - `src/researchlib/service.py`: multi-source search orchestration, source selection, date/author/venue/preprint filtering, and coverage reporting.
 - `src/researchlib/query.py`: provider-aware query compilation (`plain_query`, `plain_variants`, `arxiv_query`, `europe_pmc_query`).
 - `src/researchlib/providers/`: live provider adapters (OpenAlex, Europe PMC, PubMed, Crossref, arXiv, bioRxiv/medRxiv) and shared identifier/date utilities (`utils.py`).

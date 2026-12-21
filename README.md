@@ -125,7 +125,21 @@ Accepted identifier formats for `get_papers` and `get_related_papers`:
 
 ## CLI
 
-The CLI sits directly on top of the core application facade (independent of the MCP SDK) and supports **`--format text|markdown|bibtex|json`**. When running interactively in a terminal, networked commands display a live spinner with per-source progress and elapsed time on `stderr` (cleared automatically before results print, never polluting `stdout` pipes; disable with `RESEARCHLIB_NO_PROGRESS=1`):
+The CLI sits directly on top of the core application facade (independent of the MCP SDK) and supports **`--format text|markdown|bibtex|json`**. When running interactively in a terminal, networked commands display a live spinner with per-source progress and elapsed time on `stderr` (cleared automatically before results print, never polluting `stdout` pipes; disable with `RESEARCHLIB_NO_PROGRESS=1`).
+
+### Interactive mode (default in a terminal)
+
+Run `rlib` with no arguments in an interactive terminal (or `rlib interactive` at any time) to launch the guided menu wizard:
+
+```bash
+rlib              # launches interactive mode in a TTY (prints help when piped)
+rlib interactive  # explicitly launch interactive mode
+```
+
+In interactive mode you can:
+- Run keyword/author searches (with optional advanced filters), pick presets from `watchlists.yml`, or select journals from `venues.yml` without memorizing flags or slugs.
+- Fetch full abstracts (`get_papers`), explore references/citations (`get_related_papers`), or export selected/all results to BibTeX, Markdown, or JSON right after viewing results.
+- Copy the printed `CLI: rlib ...` equivalent command for scripting; `rlib --help` and all non-interactive subcommands below remain unchanged.
 
 ### CLI examples by workflow
 

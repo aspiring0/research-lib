@@ -72,11 +72,13 @@ MAIN_EPILOG = """\
            rlib watch <NAME> [-v OVERRIDE_VENUES] [--days N] [-n LIMIT] [-f FORMAT]
   Examples:
     rlib watch -v "Nature,Bioinformatics,Cell Genomics" --days 7
-    rlib watch small-orfs --days 14
-    rlib watch small-orfs -v "Nature,Science" -f markdown
+    rlib watch gmgc-resources --days 30
+    rlib watch smorf-prediction -v "Nature,Science" -f markdown
 
-[bold]7. venues / watchlists / doctor[/bold] — Inspect config & environment
-  Usage:   rlib venues [-f text|json]
+[bold]7. venues / watchlists / doctor / interactive[/bold] — Inspect config or launch guided wizard
+  Usage:   rlib               (launches interactive wizard in a terminal)
+           rlib interactive   (explicitly launch interactive wizard)
+           rlib venues [-f text|json]
            rlib watchlists [-f text|json]
            rlib doctor [-f text|json]
 
@@ -93,11 +95,11 @@ TRACK_EPILOG = """\
   rlib track venues -v "Nature Methods" -v "Cell Genomics" -q "protein design" --from-date 2026-12-01
   rlib track preprints -q "small ORF" -s arxiv,biorxiv --days 7
   rlib track preprints -c cs.LG -s arxiv --days 3
-  rlib track watchlist small-orfs --days 14
+  rlib track watchlist smorf-prediction --days 14
 """
 
 app = typer.Typer(
-    no_args_is_help=True,
+    no_args_is_help=False,
     rich_markup_mode="rich",
     help="Stateless real-time scientific literature search, citation exploration, and journal/preprint tracking.",
     epilog=MAIN_EPILOG,
@@ -109,6 +111,31 @@ track_app = typer.Typer(
     epilog=TRACK_EPILOG,
 )
 app.add_typer(track_app, name="track")
+
+
+def _is_interactive_tty() -> bool:
+    return bool(sys.stdin.isatty() and sys.stdout.isatty())
+
+
+@app.callback(invoke_without_command=True)
+def main_callback(ctx: typer.Context) -> None:
+    """Launch interactive mode when run with no subcommand in a TTY; otherwise show help."""
+    if ctx.invoked_subcommand is not None:
+        return
+    if _is_interactive_tty():
+        from .interactive import run_interactive
+
+        run_interactive()
+        return
+    typer.echo(ctx.get_help())
+
+
+@app.command("interactive")
+def interactive_cmd() -> None:
+    """Launch the guided interactive literature discovery wizard."""
+    from .interactive import run_interactive
+
+    run_interactive()
 
 
 class Mode(str, Enum):
