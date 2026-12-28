@@ -325,3 +325,142 @@ def test_equal_score_title_and_date_use_identifier_as_tiebreaker():
     for order in ("relevance", "recent", "citations"):
         result = SearchService(registry, Settings()).search("same", sort=order)
         assert [hit.paper.pmid for hit in result.results] == ["1", "2"]
+
+
+def test_single_token_author_matching_handles_short_given_names_and_compound_surnames():
+    from researchlib.providers.utils import author_name_matches, parse_author_spec
+
+    luis = parse_author_spec("luis")
+    assert author_name_matches("Luis Pedro Coelho", luis)
+    assert author_name_matches("Coelho, Luis Pedro", luis)
+    assert author_name_matches("Patricia Luis", luis)
+    assert not author_name_matches("Louise Smith", luis)
+
+    li = parse_author_spec("li")
+    assert author_name_matches("Wei Li", li)
+    assert author_name_matches("Li Wei", li)
+    assert not author_name_matches("Alice Smith", li)
+
+    rodriguez = parse_author_spec("Rodriguez")
+    assert author_name_matches("Álvaro Rodríguez del Río", rodriguez)
+
+
+def test_pubmed_single_token_author_stays_unquoted_for_prefix_expansion(http_settings):
+    import httpx
+    from researchlib.http import HTTPClient
+    from researchlib.providers.pubmed import PubMedProvider
+
+    seen_terms: list[str] = []
+
+    def handler(req):
+        seen_terms.append(req.url.params.get("term", ""))
+        return httpx.Response(200, json={"esearchresult": {"count": "0", "idlist": []}})
+
+    http = HTTPClient(http_settings, transport=httpx.MockTransport(handler), sleep=lambda _: None)
+    try:
+        pm = PubMedProvider(http)
+        pm.discover("microbial genes", SearchFilters(author="Coelho"))
+        pm.discover("microbial genes", SearchFilters(author="Coelho", author_role="first"))
+        pm.discover("microbial genes", SearchFilters(author="Coelho", author_role="last"))
+        pm.discover("microbial genes", SearchFilters(author="Luis Pedro Coelho"))
+    finally:
+        http.close()
+
+    assert "(Coelho[AU])" in seen_terms[0] and '"Coelho"[AU]' not in seen_terms[0]
+    assert "(Coelho[1AU])" in seen_terms[1] and '"Coelho"[1AU]' not in seen_terms[1]
+    assert "(Coelho[LASTAU])" in seen_terms[2] and '"Coelho"[LASTAU]' not in seen_terms[2]
+    assert '"Luis Pedro Coelho"[FAU]' in seen_terms[3] and '"coelho lp"[AU]' in seen_terms[3]
+
+
+def test_quick_mode_early_stops_on_low_yield_filter_page():
+    from researchlib.models import Author
+
+    class SoftFilterProvider(Provider):
+        name = "crossref"
+
+        def __init__(self):
+            self.calls = 0
+
+        def discover(self, query, filters, cursor=None, *, per_page=None):
+            self.calls += 1
+            records = [
+                PaperRecord(
+                    title=f"Microbial genes {self.calls}-{i}",
+                    doi=f"10.1/{self.calls}.{i}",
+                    authors=[Author(name="Luis Pedro Coelho" if i == 0 else f"Other Author {i}")],
+                    source=self.name,
+                )
+                for i in range(25)
+            ]
+            return DiscoveryPage(records=records, next_cursor=f"p{self.calls + 1}", done=False, actual_query=query)
+
+        def enrich(self, identifiers):
+            return []
+
+    provider = SoftFilterProvider()
+    registry = ProviderRegistry()
+    registry.register(provider)
+    result = SearchService(registry, Settings()).search(
+        "microbial genes",
+        mode="quick",
+        candidate_limit=60,
+        filters=SearchFilters(author="Luis Pedro Coelho"),
+    )
+    # 1/25 = 4% local filter yield -> stops after page 1 instead of paging 5 times.
+    assert provider.calls == 1
+    assert result.candidates_truncated is True
+    assert result.unique_candidates == 1
+
+
+def test_quick_mode_respects_page_cap_and_time_budget():
+    class PagedProvider(Provider):
+        name = "europe_pmc"
+
+        def __init__(self, delay: float = 0.0):
+            self.calls = 0
+            self.delay = delay
+
+        def discover(self, query, filters, cursor=None, *, per_page=None):
+            import time as _time
+
+            if self.delay:
+                _time.sleep(self.delay)
+            self.calls += 1
+            records = [
+                PaperRecord(
+                    title=f"Microbial genes {self.calls}-{i}",
+                    doi=f"10.2/{self.calls}.{i}",
+                    source=self.name,
+                )
+                for i in range(10)
+            ]
+            return DiscoveryPage(records=records, next_cursor=f"p{self.calls + 1}", done=False, actual_query=query)
+
+        def enrich(self, identifiers):
+            return []
+
+    # 1. Quick mode caps pages at quick_max_pages_per_query (default 2) instead of 5
+    p1 = PagedProvider()
+    reg1 = ProviderRegistry()
+    reg1.register(p1)
+    res1 = SearchService(reg1, Settings()).search("microbial genes", mode="quick", candidate_limit=100)
+    assert p1.calls == 2
+    assert res1.candidates_truncated is True
+
+    # 2. Deep mode still uses full max_pages_per_query (5)
+    p2 = PagedProvider()
+    reg2 = ProviderRegistry()
+    reg2.register(p2)
+    res2 = SearchService(reg2, Settings()).search("microbial genes", mode="deep", candidate_limit=100)
+    assert p2.calls == 5
+    assert res2.candidates_truncated is True
+
+    # 3. Quick mode stops after page 1 when per-source time budget is already exhausted
+    p3 = PagedProvider(delay=0.05)
+    reg3 = ProviderRegistry()
+    reg3.register(p3)
+    settings_fast = Settings()
+    settings_fast.search.quick_source_page_budget_seconds = 0.02
+    res3 = SearchService(reg3, settings_fast).search("microbial genes", mode="quick", candidate_limit=100)
+    assert p3.calls == 1
+    assert res3.candidates_truncated is True

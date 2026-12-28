@@ -13,7 +13,7 @@ from typing import Any
 
 import typer
 
-from . import __version__, maintenance
+from . import __version__, maintenance, mcp_clients
 from . import app as api
 from .config import ENV_KEY_SPECS, load_dotenv, read_env_file, save_env_values, user_env_path
 from .formatting import format_bibtex, format_markdown
@@ -76,10 +76,23 @@ MAIN_EPILOG = """\
            rlib watch <NAME> [-v OVERRIDE_VENUES] [--days N] [-n LIMIT] [-f FORMAT]
   Examples:
     rlib watch -v "Nature,Bioinformatics,Cell Genomics" --days 7
-    rlib watch gmgc-resources --days 30
-    rlib watch smorf-prediction -v "Nature,Science" -f markdown
+    rlib watch ai-agents --days 7
+    rlib watch computational-biology -v "Nature,Science" -f markdown
 
-[bold]7. setup / venues / watchlists / doctor / interactive[/bold] — Configure API keys, inspect config, or launch wizard
+[bold]7. mcp[/bold] — Connect ResearchLib MCP to Claude Code, Codex, Antigravity (agy), Cursor, or Claude Desktop
+  Usage:   rlib mcp install [CLIENT] [--all] [--dry-run]
+           rlib mcp uninstall CLIENT [--dry-run]
+           rlib mcp config [CLIENT]
+           rlib mcp prompt [CLIENT]
+           rlib mcp status [-f text|json]
+           rlib mcp serve
+  Examples:
+    rlib mcp install claude-code
+    rlib mcp install codex
+    rlib mcp install agy
+    rlib mcp prompt
+
+[bold]8. setup / venues / watchlists / doctor / interactive[/bold] — Configure API keys, inspect config, or launch wizard
   Usage:   rlib               (launches interactive wizard in a terminal)
            rlib interactive   (explicitly launch interactive wizard)
            rlib setup         (configure OPENALEX_API_KEY, CONTACT_EMAIL, NCBI_API_KEY)
@@ -100,7 +113,18 @@ TRACK_EPILOG = """\
   rlib track venues -v "Nature Methods" -v "Cell Genomics" -q "protein design" --from-date 2026-12-01
   rlib track preprints -q "small ORF" -s arxiv,biorxiv --days 7
   rlib track preprints -c cs.LG -s arxiv --days 3
-  rlib track watchlist smorf-prediction --days 14
+  rlib track watchlist ai-agents --days 7
+"""
+
+MCP_EPILOG = """\
+[bold cyan]Examples[/bold cyan]
+  rlib mcp install                 # interactive picker for detected AI clients
+  rlib mcp install claude-code     # configure Claude Code (~/.claude.json)
+  rlib mcp install codex           # configure Codex (~/.codex/config.toml)
+  rlib mcp install agy             # configure Antigravity (~/.gemini/antigravity/mcp_config.json)
+  rlib mcp install --all --dry-run # preview changes for all detected clients
+  rlib mcp prompt                  # print a copy-paste prompt for any AI assistant
+  rlib mcp status                  # check which AI clients are connected
 """
 
 app = typer.Typer(
@@ -115,7 +139,14 @@ track_app = typer.Typer(
     help="Track recent publications from journals (venues), preprints, or watchlists.",
     epilog=TRACK_EPILOG,
 )
+mcp_app = typer.Typer(
+    no_args_is_help=True,
+    rich_markup_mode="rich",
+    help="Connect, inspect, or run the ResearchLib MCP server for AI clients.",
+    epilog=MCP_EPILOG,
+)
 app.add_typer(track_app, name="track")
+app.add_typer(mcp_app, name="mcp")
 
 
 def _is_interactive_tty() -> bool:
@@ -836,9 +867,9 @@ def _run_watchlist(
     "watchlist",
     epilog=(
         "[bold cyan]Examples[/bold cyan]\n"
-        "  rlib track watchlist gmgc-resources\n"
-        '  rlib track watchlist gmgc-resources --scope title_abstract_keywords --days 14\n'
-        '  rlib track watchlist gmgc-resources -v "Nature,Science,Bioinformatics"'
+        "  rlib track watchlist ai-agents\n"
+        '  rlib track watchlist computational-biology --scope title_abstract_keywords --days 14\n'
+        '  rlib track watchlist general-science -v "Nature,Science,Bioinformatics"'
     ),
 )
 def track_watchlist_cmd(
@@ -870,8 +901,8 @@ def track_watchlist_cmd(
         "[bold cyan]Examples[/bold cyan]\n"
         '  rlib watch -v "Nature,Bioinformatics,Cell Genomics" --days 7\n'
         '  rlib watch -v "Nature Methods" -v "Genome Biology" -q "protein" --scope title\n'
-        "  rlib watch gmgc-resources --days 30\n"
-        '  rlib watch gmgc-resources --scope all -f markdown'
+        "  rlib watch ai-agents --days 7\n"
+        '  rlib watch computational-biology --scope all -f markdown'
     ),
 )
 def watch_cmd(
@@ -1060,7 +1091,183 @@ def setup_cmd(
         for spec in ENV_KEY_SPECS
     )
     _echo(f"env: {summary}", indent="  ")
+    _echo(
+        "Next: run `rlib mcp install` to connect Claude Code, Codex, Antigravity (agy), or Cursor.",
+        fg=typer.colors.BRIGHT_BLACK,
+        indent="  ",
+    )
     _echo("Restart any running MCP clients so they pick up updated keys.", fg=typer.colors.BRIGHT_BLACK, indent="  ")
+
+
+@mcp_app.command("serve")
+def mcp_serve_cmd() -> None:
+    """Run the ResearchLib MCP server over stdio (equivalent to `rlib-mcp`)."""
+    from .mcp_server import main as mcp_main
+
+    mcp_main()
+
+
+@mcp_app.command("status")
+def mcp_status_cmd(
+    format: SimpleFormat = typer.Option(SimpleFormat.text, "--format", "-f"),
+) -> None:
+    """Show MCP configuration status across supported AI clients."""
+    cmd = mcp_clients.resolve_mcp_command()
+    rows = [mcp_clients.inspect_client_status(spec.id) for spec in mcp_clients.CLIENT_SPECS]
+    payload = {"command": cmd, "clients": rows}
+    if format == SimpleFormat.json:
+        typer.echo(json.dumps(payload, indent=2, ensure_ascii=False))
+        return
+    _echo(f"MCP server binary: {cmd}", fg=typer.colors.CYAN)
+    for row in rows:
+        status = row["status"]
+        color = (
+            typer.colors.GREEN
+            if status == "configured"
+            else (typer.colors.RED if status in {"invalid_path", "error"} else typer.colors.BRIGHT_BLACK)
+        )
+        detected_tag = "detected" if row["detected"] else "not detected"
+        _echo(
+            f"{row['client']:15s} ({row['label']}) — {status} [{detected_tag}]",
+            fg=color,
+            indent="  ",
+        )
+        _echo(f"config: {row['config_path']}", fg=typer.colors.BRIGHT_BLACK, indent="    ")
+        if row.get("command"):
+            _echo(f"command: {row['command']}", fg=typer.colors.BRIGHT_BLACK, indent="    ")
+        if row.get("error"):
+            _echo(f"error: {row['error']}", fg=typer.colors.RED, indent="    ")
+
+
+@mcp_app.command("config")
+def mcp_config_cmd(
+    client: str | None = typer.Argument(
+        None,
+        help="Target client: claude-code, codex, antigravity (agy), cursor, or claude-desktop (omit for all).",
+    ),
+    command: str | None = typer.Option(None, "--command", help="Override the rlib-mcp command path."),
+) -> None:
+    """Print copy-pasteable MCP config snippet(s) without modifying any files."""
+    cmd = command or mcp_clients.resolve_mcp_command()
+    targets = [mcp_clients.get_client_spec(client)] if client else list(mcp_clients.CLIENT_SPECS)
+    for idx, spec in enumerate(targets):
+        if idx > 0:
+            typer.echo()
+        cfg_path = mcp_clients.client_config_path(spec.id)
+        _echo(f"# {spec.label} ({cfg_path})", fg=typer.colors.CYAN, bold=True)
+        typer.echo(mcp_clients.render_client_snippet(spec.id, cmd).rstrip())
+
+
+@mcp_app.command("prompt")
+def mcp_prompt_cmd(
+    client: str | None = typer.Argument(
+        None,
+        help="Optional target client (claude-code, codex, antigravity/agy, cursor, claude-desktop).",
+    ),
+) -> None:
+    """Print a copy-paste prompt so any AI assistant can install and connect ResearchLib for you."""
+    try:
+        prompt = mcp_clients.render_agent_prompt(client)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(prompt.rstrip())
+
+
+@mcp_app.command("install")
+def mcp_install_cmd(
+    client: str | None = typer.Argument(
+        None,
+        help="Target client: claude-code, codex, antigravity (agy), cursor, or claude-desktop.",
+    ),
+    all_detected: bool = typer.Option(False, "--all", help="Configure all detected AI clients on this machine."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview config changes without writing files."),
+    command: str | None = typer.Option(None, "--command", help="Override the rlib-mcp command path."),
+) -> None:
+    """Register ResearchLib as an MCP server in Claude Code, Codex, Antigravity (agy), Cursor, or Claude Desktop."""
+    if client and all_detected:
+        raise typer.BadParameter("pass either a specific CLIENT or --all, not both")
+
+    targets: list[str] = []
+    if client:
+        try:
+            targets = [mcp_clients.canonical_client_id(client)]
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+    elif all_detected:
+        targets = [spec.id for spec in mcp_clients.detect_clients()]
+        if not targets:
+            _echo("No supported AI clients were detected on this machine.", fg=typer.colors.YELLOW)
+            _echo(
+                "Pass a client name explicitly, e.g. `rlib mcp install claude-code` or `rlib mcp config`.",
+                fg=typer.colors.BRIGHT_BLACK,
+            )
+            return
+    else:
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            raise typer.BadParameter(
+                "specify a client (claude-code, codex, antigravity, cursor, claude-desktop) or pass --all"
+            )
+        import questionary
+
+        detected_ids = {spec.id for spec in mcp_clients.detect_clients()}
+        choices = [
+            questionary.Choice(
+                title=f"{spec.label} ({mcp_clients.client_config_path(spec.id)})"
+                + (" [detected]" if spec.id in detected_ids else ""),
+                value=spec.id,
+                checked=(spec.id in detected_ids),
+            )
+            for spec in mcp_clients.CLIENT_SPECS
+        ]
+        selected = questionary.checkbox(
+            "Select AI clients to connect to ResearchLib MCP:",
+            choices=choices,
+        ).ask()
+        if not selected:
+            _echo("No clients selected.", fg=typer.colors.BRIGHT_BLACK)
+            return
+        targets = list(selected)
+
+    cmd = command or mcp_clients.resolve_mcp_command()
+    for cid in targets:
+        try:
+            res = mcp_clients.install_client(cid, cmd, dry_run=dry_run)
+        except Exception as exc:
+            _echo(f"Failed to configure {cid}: {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(1) from exc
+        prefix = "[dry-run] " if dry_run else ""
+        color = typer.colors.CYAN if dry_run else typer.colors.GREEN
+        _echo(
+            f"{prefix}{res['label']}: {res['action']} -> {res['config_path']}",
+            fg=color,
+        )
+        if dry_run:
+            typer.echo(res["snippet"].rstrip())
+    if not dry_run:
+        _echo(
+            "Restart your AI client(s) to load the `researchlib` MCP tools. "
+            "API keys from `rlib setup` (~/.config/researchlib/.env) are loaded automatically.",
+            fg=typer.colors.BRIGHT_BLACK,
+        )
+
+
+@mcp_app.command("uninstall")
+def mcp_uninstall_cmd(
+    client: str = typer.Argument(
+        ...,
+        help="Target client: claude-code, codex, antigravity (agy), cursor, or claude-desktop.",
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview removal without modifying files."),
+) -> None:
+    """Remove ResearchLib from an AI client's MCP configuration."""
+    try:
+        cid = mcp_clients.canonical_client_id(client)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    res = mcp_clients.uninstall_client(cid, dry_run=dry_run)
+    prefix = "[dry-run] " if dry_run else ""
+    color = typer.colors.YELLOW if res["action"] == "not_configured" else typer.colors.GREEN
+    _echo(f"{prefix}{res['label']}: {res['action']} ({res['config_path']})", fg=color)
 
 
 @app.command("doctor")
@@ -1083,6 +1290,12 @@ def doctor_cmd(
     _echo(f"env_file: {data['env_file']}", indent="  ")
     env_summary = ", ".join(f"{k}={'set' if v else 'unset'}" for k, v in data["env"].items())
     _echo(f"env: {env_summary}", indent="  ")
+    mcp_rows = [mcp_clients.inspect_client_status(spec.id) for spec in mcp_clients.CLIENT_SPECS]
+    configured_clients = [row["client"] for row in mcp_rows if row["status"] == "configured"]
+    if configured_clients:
+        _echo(f"mcp clients: {', '.join(configured_clients)}", indent="  ")
+    else:
+        _echo("mcp clients: none configured (run `rlib mcp install`)", fg=typer.colors.BRIGHT_BLACK, indent="  ")
     missing = [spec for spec in ENV_KEY_SPECS if not data["env"].get(spec["key"])]
     if missing:
         typer.echo()

@@ -1,342 +1,59 @@
+# Example tracking presets bundled with ResearchLib.
+# Copy or override this file at ~/.config/researchlib/watchlists.yml to maintain your own presets.
+# Run `rlib watchlists` (CLI) or `list_config("watchlists")` (MCP) to inspect active presets.
+
 watchlists:
-
-  # ==================================================
-  # PROJECT 1: GMGCv2
-  # ==================================================
-  gmgc-resources:
-    name: Microbial Gene Catalogues & Resources
+  ai-agents:
+    name: AI Agents & LLM Reasoning
     description: >
-      Large-scale microbial gene and protein catalogues,
-      metagenomic databases, reference resources,
-      and microbial data integration.
+      Recent preprints and journal articles on autonomous LLM agents,
+      tool use, reasoning benchmarks, and scientific AI assistants.
     query: >-
-      ("microbial gene catalog" OR "microbial gene catalogue"
-      OR "metagenomic gene catalog" OR "metagenomic gene catalogue"
-      OR "microbial protein catalog" OR "microbial protein catalogue"
-      OR "metagenomic protein database" OR "metagenomic protein catalog"
-      OR "metagenomic protein catalogue" OR "Global Microbial Gene Catalog"
-      OR "Global Microbial Gene Catalogue" OR MGnify OR proGenomes
-      OR "Unified Human Gastrointestinal Genome" OR "ClusteredNR"
-      OR (SPIRE AND (metagenome OR metagenomics))
-      OR (("genome catalog" OR "genome catalogue" OR "gene catalog"
-      OR "gene catalogue" OR "protein catalog" OR "protein catalogue"
-      OR "reference genome database" OR "protein sequence database"
-      OR "metagenomic database" OR "metagenomic resource")
-      AND (microbial OR microbiome OR metagenome OR metagenomics OR prokaryotic)))
+      ("language model" OR LLM OR "foundation model")
+      AND (agent OR "tool use" OR reasoning OR benchmark)
     venues:
       - Nature
       - Science
-      - Cell
-      - Nature Biotechnology
-      - Nature Methods
       - Nature Communications
-      - Science Advances
-      - Proceedings of the National Academy of Sciences
-      - Nature Genetics
-      - Genome Biology
-      - Genome Research
-      - Nucleic Acids Research
-      - NAR Genomics and Bioinformatics
-      - Bioinformatics
-    preprint_sources: []
-    days: 30
+    preprint_sources:
+      - arxiv
+    categories:
+      - cs.AI
+      - cs.CL
+      - cs.LG
+    days: 7
 
-  gmgc-gene-families:
-    name: Gene Families, Sequence Clustering & Annotation
+  computational-biology:
+    name: Computational Biology & Genomics
     description: >
-      Scalable sequence clustering, homology detection,
-      gene family construction, protein annotation,
-      and large-scale biological sequence search.
+      Methods, benchmarks, and resources in genomics, protein modeling,
+      metagenomics, and biological sequence analysis.
     query: >-
-      ("protein sequence clustering" OR "gene sequence clustering"
-      OR "protein family clustering" OR "gene family clustering"
-      OR "protein family inference" OR "gene family inference"
-      OR "orthology inference" OR "protein sequence search"
-      OR "protein similarity search" OR "remote homology detection"
-      OR "protein sequence database" OR "profile HMM"
-      OR MMseqs2 OR Linclust OR HMMER OR Foldseek OR "CD-HIT"
-      OR eggNOG OR UniRef OR ClusteredNR
-      OR (DIAMOND AND "sequence search"))
-      AND (algorithm OR method OR benchmark OR benchmarking
-      OR scalable OR scalability OR "large-scale" OR database
-      OR clustering OR annotation)
-    venues:
-      - Nature Methods
-      - Nature Biotechnology
-      - Nature Communications
-      - Science Advances
-      - Proceedings of the National Academy of Sciences
-      - Genome Biology
-      - Genome Research
-      - Nucleic Acids Research
-      - NAR Genomics and Bioinformatics
-      - Bioinformatics
-      - PLOS Computational Biology
-      - Briefings in Bioinformatics
-      - Protein Science
-      - Cell Systems
-    preprint_sources: []
-    days: 30
-
-  gmgc-functional-ecology:
-    name: Global Microbial Gene Family Ecology
-    description: >
-      Ecological and geographical distribution of microbial
-      gene families, habitat specificity, functional diversity,
-      gene sharing, environmental adaptation, and sampling bias.
-    query: >-
-      ("gene family" OR "gene families" OR "protein family"
-      OR "protein families" OR "gene repertoire" OR "gene content"
-      OR "gene richness" OR "gene diversity" OR "functional diversity"
-      OR "functional redundancy" OR "accessory genome" OR pangenome
-      OR "gene sharing" OR "orphan genes" OR "gene pool")
-      AND (biogeography OR "habitat specificity" OR "environmental specificity"
-      OR "habitat association" OR "ecological niche" OR "niche breadth"
-      OR "niche differentiation" OR "geographic distribution"
-      OR "global distribution" OR prevalence OR ubiquity OR endemism
-      OR "environmental adaptation" OR "habitat distribution"
-      OR "sampling bias" OR "ecological distribution" OR "gene flow")
-      AND (microbial OR microbiome OR metagenome OR metagenomics
-      OR bacterial OR archaeal OR prokaryotic)
-    venues:
-      - Nature
-      - Science
-      - Cell
-      - Nature Ecology & Evolution
-      - Nature Communications
-      - Science Advances
-      - Proceedings of the National Academy of Sciences
-      - Nature Biotechnology
-      - Nature Genetics
-      - Genome Biology
-      - Genome Research
-      - PLOS Computational Biology
-      - Gut
-    preprint_sources: []
-    days: 30
-
-  # ==================================================
-  # PROJECT 2: ANTIMICROBIAL PEPTIDES
-  # ==================================================
-
-  amp-discovery:
-    name: Antimicrobial Peptide Discovery & Resources
-    description: >
-      Discovery of naturally occurring antimicrobial peptides,
-      microbial peptide resources, metagenomic peptide mining,
-      and experimental characterization.
-    query: >-
-      ("antimicrobial peptide" OR "antimicrobial peptides"
-      OR "antibacterial peptide" OR "antibacterial peptides"
-      OR bacteriocin OR bacteriocins OR AMPSphere OR Macrel)
-      AND (metagenome OR metagenomics OR microbiome OR "genome mining"
-      OR "peptide mining" OR "peptide discovery" OR "peptide catalog"
-      OR "peptide catalogue" OR "peptide database" OR "natural peptides")
-    venues:
-      - Nature
-      - Science
-      - Cell
-      - Nature Biotechnology
-      - Nature Medicine
-      - Nature Biomedical Engineering
-      - Nature Communications
-      - Science Advances
-      - Proceedings of the National Academy of Sciences
-      - Genome Biology
-      - Nucleic Acids Research
-      - Bioinformatics
-      - Protein Science
-    preprint_sources: []
-    days: 30
-
-  amp-prediction:
-    name: Antimicrobial Peptide Prediction & Evaluation
-    description: >
-      Computational classification of antimicrobial peptides,
-      predictive models, training datasets, independent
-      evaluation, and model generalization.
-    query: >-
-      ("antimicrobial peptide" OR "antimicrobial peptides"
-      OR "antibacterial peptide" OR "antibacterial peptides"
-      OR bacteriocin OR bacteriocins)
-      AND ("activity prediction" OR "peptide prediction" OR "AMP prediction"
-      OR predictor OR classifier OR classification OR benchmark
-      OR "machine learning" OR "deep learning" OR "language model"
-      OR "training dataset" OR "negative dataset" OR "independent test set")
-    venues:
-      - Nature Methods
-      - Nature Biotechnology
-      - Nature Medicine
-      - Nature Biomedical Engineering
-      - Nature Communications
-      - Science Advances
-      - Proceedings of the National Academy of Sciences
-      - Bioinformatics
-      - Briefings in Bioinformatics
-      - PLOS Computational Biology
-      - Nucleic Acids Research
-      - NAR Genomics and Bioinformatics
-      - Protein Science
-      - Cell Systems
-    preprint_sources: []
-    days: 30
-
-  # ==================================================
-  # PROJECT 3: SMALL ORF PREDICTION
-  # ==================================================
-
-  smorf-prediction:
-    name: Small ORF Prediction & Gene Finding
-    description: >
-      Computational identification of small coding sequences,
-      microbial gene prediction, coding potential estimation,
-      and translation initiation site prediction.
-    query: >-
-      ("small ORF" OR "small ORFs" OR "short ORF" OR "short ORFs"
-      OR "small open reading frame" OR "short open reading frame"
-      OR smORF OR smORFs OR sORF OR sORFs OR "small coding sequence"
-      OR "small protein" OR "small proteins" OR "short protein"
-      OR "short proteins" OR microprotein OR microproteins)
-      AND (prediction OR "gene finding" OR "gene calling" OR "coding potential"
-      OR annotation OR identification OR benchmark)
-      AND (microbial OR bacterial OR archaeal OR prokaryotic OR metagenomics OR metagenome)
-      OR (("gene prediction" OR "gene calling" OR "ORF prediction"
-      OR "translation initiation site prediction")
-      AND (microbial OR bacterial OR archaeal OR prokaryotic OR metagenomics OR metagenome)
-      AND (algorithm OR predictor OR benchmark OR "machine learning" OR "deep learning"))
+      (genomics OR metagenomics OR "protein language model"
+      OR "sequence analysis" OR "structure prediction")
+      AND (method OR benchmark OR database OR atlas)
     venues:
       - Nature
       - Science
       - Cell
       - Nature Methods
       - Nature Biotechnology
-      - Nature Genetics
-      - Nature Communications
       - Genome Biology
-      - Genome Research
-      - Nucleic Acids Research
-      - NAR Genomics and Bioinformatics
       - Bioinformatics
-      - PLOS Computational Biology
-      - Briefings in Bioinformatics
-      - Cell Systems
-    preprint_sources: []
-    days: 30
+    preprint_sources:
+      - biorxiv
+    days: 14
 
-  smorf-evidence:
-    name: Small Protein Discovery & Translation Evidence
+  general-science:
+    name: Multidisciplinary Science Highlights
     description: >
-      Microbial small protein catalogues, experimental
-      translation evidence, ribosome profiling,
-      proteogenomics, and reference datasets.
-    query: >-
-      ("small ORF" OR "small ORFs" OR "short ORF" OR "short ORFs"
-      OR "small open reading frame" OR smORF OR smORFs OR sORF OR sORFs
-      OR "small protein" OR "small proteins" OR microprotein OR microproteins
-      OR micropeptide OR micropeptides)
-      AND ("ribosome profiling" OR "Ribo-seq" OR proteogenomics
-      OR "mass spectrometry" OR "translation evidence" OR "experimental validation"
-      OR "protein catalog" OR "protein catalogue" OR "evolutionary conservation"
-      OR "comparative genomics")
-      AND (microbial OR bacterial OR archaeal OR prokaryotic OR metagenome
-      OR metagenomics OR microbiome)
+      Recent peer-reviewed research articles across major multidisciplinary journals.
     venues:
       - Nature
       - Science
       - Cell
-      - Nature Methods
-      - Nature Biotechnology
-      - Nature Genetics
       - Nature Communications
       - Science Advances
       - Proceedings of the National Academy of Sciences
-      - Genome Biology
-      - Genome Research
-      - Nucleic Acids Research
-      - Bioinformatics
-      - Protein Science
-      - Cell Systems
     preprint_sources: []
-    days: 30
-
-  # ==================================================
-  # AMP Training Bias
-  # ==================================================
-
-  amp-training-bias:
-    name: AMP Training Data Bias & Real-world Generalization
-    description: >
-      Effects of natural versus synthetic antimicrobial
-      peptides on predictive performance, training data
-      composition, sequence distribution, dataset bias,
-      cross-domain generalization, and real-world
-      genome and metagenome mining.
-
-    query: >-
-      ("antimicrobial peptide" OR "antimicrobial peptides"
-      OR "antibacterial peptide" OR "antibacterial peptides")
-      AND
-      (prediction OR predictor OR predictors
-      OR classification OR classifier
-      OR "machine learning" OR "deep learning"
-      OR "artificial intelligence"
-      OR benchmark OR benchmarking
-      OR dataset OR datasets OR database OR databases
-      OR "genome mining" OR "metagenomic mining")
-      AND
-      (
-        ((natural OR "naturally occurring" OR "natural origin")
-        AND (synthetic OR artificial OR "man-made"
-        OR engineered OR "de novo designed"))
-        OR "amino acid signature"
-        OR "amino acid composition"
-        OR "dataset bias"
-        OR "data set bias"
-        OR "training data bias"
-        OR "training set bias"
-        OR "training data composition"
-        OR "training set composition"
-        OR "selection bias"
-        OR "sampling bias"
-        OR "design bias"
-        OR "distribution shift"
-        OR "domain shift"
-        OR "data leakage"
-        OR "homology leakage"
-        OR "shortcut learning"
-        OR "negative data"
-        OR "negative sampling"
-        OR "out-of-distribution"
-        OR "cross-domain generalization"
-        OR "negative transfer"
-      )
-
-    venues:
-      - Nature Biotechnology
-      - Nature Methods
-      - Nature Communications
-      - Science Advances
-      - Cell Host & Microbe
-      - Cell Systems
-      - Genome Biology
-      - Nucleic Acids Research
-      - NAR Genomics and Bioinformatics
-      - Bioinformatics
-      - Briefings in Bioinformatics
-      - PLOS Computational Biology
-      - Protein Science
-      - Journal of Chemical Information and Modeling
-      - Computational and Structural Biotechnology Journal
-      - PeerJ
-      - Scientific Reports
-      - Antibiotics
-      - Microbiome
-      - mSystems
-      - Bioinformatics Advances
-      - BMC Bioinformatics
-
-    # preprint_sources:
-    #   - biorxiv
-    #   - arxiv
-
-    days: 2000
+    days: 7

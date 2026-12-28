@@ -126,6 +126,8 @@ class SearchSettings(BaseModel):
     quick_candidate_limit: int = 300
     deep_candidate_limit: int = 1500
     max_pages_per_query: int = 5
+    quick_max_pages_per_query: int = 2
+    quick_source_page_budget_seconds: float = 6.0
     default_limit: int = 10
     default_scope: str = DEFAULT_SEARCH_SCOPE
     ranking: RankingSettings = Field(default_factory=RankingSettings)

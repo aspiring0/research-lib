@@ -181,13 +181,22 @@ def author_name_matches(candidate_name: str, spec: AuthorSpec) -> bool:
     cand_surname, cand_given, cand_initials = _parse_name_parts(candidate_name)
     if not cand_surname:
         return False
-    # Support exact surname match or hyphenated/compound tail match (e.g. "Fuente-Nunez" vs "Nunez").
     cand_folded = re.sub(r"[^a-z0-9]", "", _ascii_fold(candidate_name).lower())
-    if cand_surname != spec.surname and not (len(spec.surname) >= 4 and cand_surname.endswith(spec.surname)):
-        if not (len(spec.surname) >= 5 and spec.surname in cand_folded and not spec.given_tokens):
-            return False
     if not spec.given_tokens:
-        return True
+        # Single-token author query (e.g. "Coelho", "Luis", "Rodriguez"):
+        # match surname, compound tail, or any whole name token so short given names
+        # and multi-part surnames are not dropped while avoiding substring false hits.
+        if cand_surname == spec.surname:
+            return True
+        if len(spec.surname) >= 4 and cand_surname.endswith(spec.surname):
+            return True
+        cand_tokens = set(re.findall(r"[a-z0-9]+", _ascii_fold(candidate_name).lower()))
+        if spec.surname in cand_tokens:
+            return True
+        return len(spec.surname) >= 5 and spec.surname in cand_folded
+    # Multi-token query: surname (or compound tail) must match, plus given name/initial check.
+    if cand_surname != spec.surname and not (len(spec.surname) >= 4 and cand_surname.endswith(spec.surname)):
+        return False
     if not cand_given:
         return True
     # First given token / initial must be compatible.

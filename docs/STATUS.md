@@ -4,10 +4,21 @@
   `preprint_policy="auto"|"unrestricted"`, OpenAlex quick rerank / deep semantic+recent /
   batched `/sources` metrics, PubMed multi-type preprint detection, `per_page=60`, and
   double-checked HTTP cache locking are implemented.
-- All four [roadmap items](ROADMAP.md) remain intact. The 8 bundled presets resolve offline.
-- Python 3.12 (`/tmp/rlib-check/bin/python`) with test extras and MCP 2.4.1 passed 171 tests
+- All four [roadmap items](ROADMAP.md) remain intact. Bundled `config/watchlists.yml` ships 3
+  generic cross-disciplinary presets (`ai-agents`, `computational-biology`, `general-science`);
+  personal presets live in `~/.config/researchlib/watchlists.yml`.
+- Added `rlib mcp` command group (`install`, `uninstall`, `config`, `prompt`, `status`, `serve`)
+  for Claude Code, Codex, Antigravity (`agy`), Cursor, and Claude Desktop, plus MIT `LICENSE`,
+  GitHub Actions CI, `CHANGELOG.md`, `CONTRIBUTING.md`, and split docs (`CLI.md`, `MCP.md`,
+  `CONFIGURATION.md`). Removed stray `output/` directory.
+- Python 3.12 (`/tmp/rlib-check/bin/python`) with test extras and MCP 2.4.1 passed 175 tests
   (including 32-case offline ranking eval, 5-source perf benchmark, and real MCP SDK + stdio
   `rlib-mcp` calling all 7 tools) and `./scripts/check --strict`.
+- Fixed single-token author matching (whole-token matching for short given names / compound
+  surnames), PubMed unquoted single-token `[AU]` prefix expansion, and quick-mode pagination
+  guards (`quick_max_pages_per_query=2`, `quick_source_page_budget_seconds=6.0`, low-yield
+  early stop, Crossref `max_variants=1` in quick mode). Live 5-source `author="Luis Pedro Coelho"`
+  dropped from >60s to 7.7s (#1 hit) and `author="Coelho"` rose from #13 to #2 with PubMed restored.
 - Added `rlib setup` (atomic `0600` `~/.config/researchlib/.env` shared by CLI & MCP),
   missing-key guidance in `rlib doctor`, installer, interactive mode, and rate-limit errors.
 - Fixed Crossref `400 sort-criteria-incompatible-with-cursor` (uses `offset` with `sort=published`),
@@ -20,4 +31,4 @@
 - Installer (`scripts/install.py`) supports `uv`, Python 3.11+ auto-discovery,
   Debian/Ubuntu `venv --without-pip` + PyPA `get-pip.py` fallback, and sudo-root guard;
   `senmao_org/public/rlib.py` is now a permanent thin bootstrapper fetching GitHub `main`.
-- Local changes have not been committed, pushed, or published.
+- Release `v0.4.0` prepared and verified.

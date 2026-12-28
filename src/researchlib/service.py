@@ -456,17 +456,45 @@ class SearchService:
         provider_queries: list[tuple[str, str]] = []
         for query_index, query in enumerate(queries):
             if provider.name == "crossref" and query:
-                variants = plain_variants(query, max_variants=2 if mode == "quick" else 6)
+                variants = plain_variants(query, max_variants=1 if mode == "quick" else 6)
                 provider_queries.extend((f"q{query_index + 1}v{i + 1}", variant) for i, variant in enumerate(variants))
             else:
                 provider_queries.append((f"q{query_index + 1}", query))
         query_quota = max(1, math.ceil(normal_quota / max(len(provider_queries), 1)))
-        for query_key, query in provider_queries:
-            self._fetch_query(provider, query, query_key, query_quota, normal_filters, result, is_enhancement=False)
+        for idx_q, (query_key, query) in enumerate(provider_queries):
+            if (
+                idx_q > 0
+                and mode == "quick"
+                and self.settings.search.quick_source_page_budget_seconds > 0
+                and (time.perf_counter() - t0) >= self.settings.search.quick_source_page_budget_seconds
+            ):
+                result.truncated = True
+                break
+            self._fetch_query(
+                provider,
+                query,
+                query_key,
+                query_quota,
+                normal_filters,
+                result,
+                mode=mode,
+                provider_started_at=t0,
+                is_enhancement=False,
+            )
 
         if recent_enabled:
             recent_filters = filters.model_copy(update={"sort": "recent", "rerank": False})
-            self._fetch_query(provider, queries[0], "recent:q1", recent_quota, recent_filters, result, is_enhancement=True)
+            self._fetch_query(
+                provider,
+                queries[0],
+                "recent:q1",
+                recent_quota,
+                recent_filters,
+                result,
+                mode=mode,
+                provider_started_at=t0,
+                is_enhancement=True,
+            )
 
         if semantic_enabled:
             semantic_filters = filters.model_copy(update={"semantic": True, "rerank": False})
@@ -478,6 +506,8 @@ class SearchService:
                 semantic_quota,
                 semantic_filters,
                 result,
+                mode=mode,
+                provider_started_at=t0,
                 is_enhancement=True,
                 verify_boolean=queries[0] if parsed_q.has_boolean else None,
             )
@@ -494,6 +524,8 @@ class SearchService:
         filters: SearchFilters,
         result: ProviderResult,
         *,
+        mode: str = "quick",
+        provider_started_at: float | None = None,
         is_enhancement: bool = False,
         verify_boolean: str | None = None,
     ) -> None:
@@ -503,8 +535,15 @@ class SearchService:
         base_page_size = getattr(provider, "per_page", getattr(provider, "page_size", 60))
         page_size = min(base_page_size, quota)
         active_filters = filters
+        max_pages = (
+            min(self.settings.search.max_pages_per_query, self.settings.search.quick_max_pages_per_query)
+            if mode == "quick"
+            else self.settings.search.max_pages_per_query
+        )
+        max_pages = max(1, max_pages)
+        started_at = provider_started_at if provider_started_at is not None else time.perf_counter()
         try:
-            for page_idx in range(self.settings.search.max_pages_per_query):
+            for page_idx in range(max_pages):
                 try:
                     try:
                         page = provider.discover(query, active_filters, cursor, per_page=page_size)
@@ -534,6 +573,7 @@ class SearchService:
                     else:
                         raise
                 examined_before_page = examined
+                page_accepted = 0
                 for record in page.records:
                     examined += 1
                     if not _matches_filters(record, active_filters):
@@ -543,6 +583,7 @@ class SearchService:
                         if not matches_boolean_query(haystack, verify_boolean):
                             continue
                     accepted += 1
+                    page_accepted += 1
                     record.source_rank = examined
                     record.query_ranks[f"{provider.name}:{query_key}"] = examined
                     result.records.append(record)
@@ -555,6 +596,22 @@ class SearchService:
                         result.truncated = True
                     break
                 if page.done or not page.next_cursor:
+                    break
+                # Early-stop pagination when a soft-filtering upstream (e.g. Crossref query.author)
+                # returns a large page with almost no locally matching records.
+                if len(page.records) >= 20 and (
+                    page_accepted == 0 or (mode == "quick" and page_accepted / len(page.records) < 0.15)
+                ):
+                    result.truncated = True
+                    break
+                # In quick mode, avoid chaining extra pages on a slow provider once the per-source
+                # time budget has already been spent.
+                if (
+                    mode == "quick"
+                    and self.settings.search.quick_source_page_budget_seconds > 0
+                    and (time.perf_counter() - started_at) >= self.settings.search.quick_source_page_budget_seconds
+                ):
+                    result.truncated = True
                     break
                 cursor = page.next_cursor
             else:

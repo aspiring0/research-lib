@@ -23,7 +23,7 @@ class CrossrefProvider(Provider):
 
     def _headers(self) -> dict[str, str]:
         email = os.getenv("CONTACT_EMAIL")
-        agent = "researchlib/0.3"
+        agent = "researchlib/0.4"
         if email:
             agent += f" (mailto:{email})"
         return {"User-Agent": agent}

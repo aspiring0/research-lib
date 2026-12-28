@@ -5,6 +5,7 @@ from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
 
+from . import __version__
 from . import app as facade
 
 mcp = MCPServer(
@@ -18,7 +19,7 @@ mcp = MCPServer(
         "Use track_venues, track_preprints, or track_watchlist for recent date windows, and list_config to inspect configured venues and watchlists. "
         "Treat partial or failed upstream responses honestly as incomplete evidence."
     ),
-    version="0.3.0",
+    version=__version__,
 )
 
 

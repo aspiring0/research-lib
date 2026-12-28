@@ -166,4 +166,4 @@ def test_arxiv_sends_polite_user_agent(http_settings, monkeypatch):
     finally:
         http.close()
 
-    assert seen_ua == ["researchlib/0.3 (mailto:researcher@example.org)"]
+    assert seen_ua == ["researchlib/0.4 (mailto:researcher@example.org)"]

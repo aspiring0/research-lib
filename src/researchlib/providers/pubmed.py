@@ -28,6 +28,15 @@ def _parse_month(value: str | None) -> int | None:
     return _MONTHS.get(cleaned[:3].lower())
 
 
+def _pubmed_author_token(value: str, tag: str) -> str:
+    # Single-token names must stay unquoted (e.g. `Coelho[AU]`) so PubMed expands
+    # to `Coelho LP`, `Coelho A`, etc.; quoting `"Coelho"[AU]` forces an exact match
+    # that misses standard `LastName Initials` author entries.
+    if " " not in value and not any(ch in value for ch in '()[]"'):
+        return f"{value}[{tag}]"
+    return f'"{value}"[{tag}]'
+
+
 class PubMedProvider(Provider):
     name = "pubmed"
     base = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
@@ -69,16 +78,16 @@ class PubMedProvider(Provider):
                 if spec.initials:
                     author_clauses.append(f'("{spec.value}"[1AU] OR "{spec.surname} {spec.initials}"[1AU])')
                 else:
-                    author_clauses.append(f'"{spec.value}"[1AU]')
+                    author_clauses.append(_pubmed_author_token(spec.value, "1AU"))
             elif filters.author_role == "last":
                 if spec.initials:
                     author_clauses.append(f'("{spec.value}"[LASTAU] OR "{spec.surname} {spec.initials}"[LASTAU])')
                 else:
-                    author_clauses.append(f'"{spec.value}"[LASTAU]')
+                    author_clauses.append(_pubmed_author_token(spec.value, "LASTAU"))
             elif spec.initials:
                 author_clauses.append(f'("{spec.value}"[FAU] OR "{spec.surname} {spec.initials}"[AU])')
             else:
-                author_clauses.append(f'"{spec.value}"[AU]')
+                author_clauses.append(_pubmed_author_token(spec.value, "AU"))
         if author_clauses:
             joiner = " AND " if filters.author_match == "all" else " OR "
             terms.append(joiner.join(author_clauses))
