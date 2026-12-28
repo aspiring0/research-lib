@@ -150,17 +150,18 @@ def build_search_command(
     author_match: str = "any",
     venue: list[str] | None = None,
     include_preprints: bool = True,
+    preprint_policy: str = "auto",
 ) -> str:
     parts = ["rlib", "search"]
-    if query and query.strip():
+    if query and query.strip() and not query.strip().startswith("-"):
         parts.append(shlex.quote(query.strip()))
     for a in author or []:
         parts.extend(["-a", shlex.quote(a)])
     if author and author_role != "any":
         parts.extend(["--author-role", author_role])
-    if author and len(author) > 1 and author_match != "any":
+    if author and author_match != "any":
         parts.extend(["--author-match", author_match])
-    if sources and set(sources) != set(SEARCH_SOURCES):
+    if sources:
         parts.extend(["-s", shlex.quote(",".join(sources))])
     if scope != "title_abstract":
         parts.extend(["--scope", scope])
@@ -180,9 +181,31 @@ def build_search_command(
         parts.extend(["-v", shlex.quote(",".join(venue))])
     if not include_preprints:
         parts.append("--no-preprints")
+    elif preprint_policy != "auto":
+        parts.extend(["--preprint-policy", preprint_policy])
     if limit != 10:
         parts.extend(["-n", str(limit)])
+    if query and query.strip().startswith("-"):
+        parts.extend(["--", shlex.quote(query.strip())])
     return " ".join(parts)
+
+
+def show_search_guidance(data: dict[str, Any], params: dict[str, Any]) -> None:
+    if data.get("candidates_truncated"):
+        _echo("Candidate limit reached. Additional matches may remain. Narrow the filters"
+              + (" or try --mode deep." if params["mode"] == "quick" else "."))
+    if data.get("display_truncated"):
+        shown = data["returned"]
+        available = min(100, data["unique_candidates"])
+        _echo(f"Display limit reached. Showing {shown} of {data['unique_candidates']} ranked results.")
+        if shown < available:
+            typer.echo("Show more: " + build_search_command(**{**params, "limit": available}))
+        elif shown >= 100:
+            _echo("Maximum display limit is 100. Narrow the filters.")
+    failures = {key.split(":")[0] for key in data.get("failures", {})}
+    failed = [name for name in data.get("sources", SEARCH_SOURCES) if name in failures]
+    if failed:
+        typer.echo("Retry failed sources: " + build_search_command(**{**params, "sources": failed}))
 
 
 def build_watchlist_command(
@@ -534,13 +557,15 @@ class InteractiveSession:
         author_match: str = state.get("author_match", "any")
         venue: list[str] | None = state.get("venue")
         include_preprints: bool = state.get("include_preprints", True)
+        preprint_policy: str = state.get("preprint_policy", "auto")
 
         if run_mode == "custom":
             sort_choice = self.prompter.select(
                 "Sort order:",
                 [
-                    PromptChoice("Auto (relevance with query; recent for author-only)", "auto"),
-                    PromptChoice("Relevance", "relevance"),
+                    PromptChoice("Auto (balanced with query; recent for author-only)", "auto"),
+                    PromptChoice("Balanced (topic-first + recency/impact + preprint cap)", "balanced"),
+                    PromptChoice("Relevance (topic + source rank only)", "relevance"),
                     PromptChoice("Recent (newest first)", "recent"),
                     PromptChoice("Citations (most cited first)", "citations"),
                 ],
@@ -633,6 +658,18 @@ class InteractiveSession:
             if inc_pp is None:
                 return
             include_preprints = inc_pp
+            if include_preprints and (sort in (None, "balanced")):
+                pp_choice = self.prompter.select(
+                    "Preprint policy (for balanced sort):",
+                    [
+                        PromptChoice("Auto (limit preprints in top results)", "auto"),
+                        PromptChoice("Unrestricted (no preprint ratio cap)", "unrestricted"),
+                    ],
+                    default=preprint_policy,
+                )
+                if pp_choice is None:
+                    return
+                preprint_policy = pp_choice
 
             limit_raw = self.prompter.text(
                 "Max results (1-100):",
@@ -657,6 +694,7 @@ class InteractiveSession:
             "author_match": author_match,
             "venue": venue,
             "include_preprints": include_preprints,
+            "preprint_policy": preprint_policy,
         }
         cmd = build_search_command(
             params["query"],
@@ -672,6 +710,7 @@ class InteractiveSession:
             author_match=author_match,
             venue=venue,
             include_preprints=include_preprints,
+            preprint_policy=preprint_policy,
         )
         label = f"Searching for '{params['query']}'..." if params["query"] else f"Searching papers by {', '.join(authors or [])}..."
         with TerminalProgress(label) as progress:
@@ -689,11 +728,13 @@ class InteractiveSession:
                 author_match=author_match,  # type: ignore[arg-type]
                 venue=venue,
                 include_preprints=include_preprints,
+                preprint_policy=preprint_policy,  # type: ignore[arg-type]
                 output="compact",
                 on_progress=progress.update if progress.enabled else None,
             )
         _print_cli_hint(cmd)
         results = _render_list_results(data)
+        show_search_guidance(data, params)
         if results:
             self._result_action_loop(
                 results,

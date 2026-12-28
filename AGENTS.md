@@ -10,6 +10,7 @@ The application searches scholarly APIs, normalizes/merges bibliographic records
 - **No implicit query hijacking:** run caller-supplied queries faithfully; do not add hardcoded translation dictionaries or automatic substring-triggered topic expansion. Explicit user tracking presets live in `config/watchlists.yml` and are only used when explicitly invoked.
 - **Evidence integrity:** never invent paper titles, DOIs, IDs, abstracts, citations, source provenance, or API results. Never imply that a limited or failed search was exhaustive.
 - **API etiquette:** use each provider's documented query syntax, pagination, date filters, rate limits, retry policy, and contact/API-key requirements. Prefer mocked responses in tests; keep opt-in live smoke tests small.
+- **Ranking contract:** topic queries default to `sort="balanced"` (with `preprint_policy="auto"`), author-only defaults to `sort="recent"`, and explicit `sort="relevance"` must remain strictly topic+rank-only (no citations, journal metrics, age, or preprint cap).
 - **Safety:** keep credentials in environment variables or an untracked `.env`; never log/return secrets. Never edit `.venv/`, `.git/`, or unrelated user files.
 
 See [design and public contracts](docs/DESIGN.md) before changing the seven MCP tools,

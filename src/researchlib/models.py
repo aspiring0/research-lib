@@ -18,6 +18,8 @@ class PaperRecord(BaseModel):
     year: int | None = None
     published_date: str | None = None
     journal: str | None = None
+    journal_openalex_id: str | None = None
+    journal_issns: list[str] = Field(default_factory=list)
     document_type: str | None = None
     doi: str | None = None
     pmid: str | None = None
@@ -36,6 +38,13 @@ class PaperRecord(BaseModel):
     source_rank: int | None = None
     query_ranks: dict[str, int] = Field(default_factory=dict)
     citation_count: int | None = None
+    citation_normalized_percentile: float | None = None
+    citation_percentile_source: str | None = None
+    journal_2yr_mean_citedness: float | None = None
+    rerank_score: float | None = None
+    reranked_by: str | None = None
+    semantic_score: float | None = None
+    semantic_source: str | None = None
     field_sources: dict[str, str] = Field(default_factory=dict)
     raw: dict[str, Any] = Field(default_factory=dict, exclude=True)
 
@@ -46,6 +55,7 @@ class DiscoveryPage(BaseModel):
     done: bool = False
     actual_query: str
     request_count: int = 1
+    reranked: bool = False
 
 
 class SearchFilters(BaseModel):
@@ -62,8 +72,10 @@ class SearchFilters(BaseModel):
     venue_issns: list[str] = Field(default_factory=list)
     category: str | None = None
     include_preprints: bool = True
+    preprint_policy: str = "auto"
     mesh: list[str] = Field(default_factory=list)
     semantic: bool = False
+    rerank: bool = False
     scope: str = "title_abstract"
     sort: str = "relevance"
 
@@ -87,6 +99,7 @@ class SearchHit(BaseModel):
     score: float
     keyword_score: float
     bm25_score: float
+    score_breakdown: dict[str, Any] | None = None
 
 
 class RealtimeSearchResult(BaseModel):
@@ -94,7 +107,8 @@ class RealtimeSearchResult(BaseModel):
     query: str
     sources: list[str] = Field(default_factory=list)
     scope: str = "title_abstract"
-    sort: str = "relevance"
+    sort: str = "balanced"
+    preprint_policy: str = "auto"
     generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     returned: int = 0
     raw_candidates: int
@@ -103,6 +117,7 @@ class RealtimeSearchResult(BaseModel):
     candidates_truncated: bool = False
     display_truncated: bool = False
     failures: dict[str, str] = Field(default_factory=dict)
+    ranking_notes: list[str] = Field(default_factory=list)
     results: list[SearchHit]
 
 

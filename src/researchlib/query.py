@@ -7,21 +7,229 @@ OpenAlex semantic search) receive positive plain terms/variants.
 from __future__ import annotations
 
 import re
+import unicodedata
+from dataclasses import dataclass
 
-_NEGATED_GROUP = re.compile(r"\b(?:AND\s+)?NOT\s*\([^()]*\)", re.I)
-_NEGATED_TOKEN = re.compile(r'\b(?:AND\s+)?NOT\s+(?:"[^"]+"|[\w.-]+)', re.I)
+_UNICODE_HYPHENS = re.compile(r"[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]")
 _PARTS = re.compile(r'"[^"]+"|\(|\)|\b(?:AND|OR|NOT)\b|[^\s()]+', re.I)
+_TOKEN_RE = re.compile(r"[a-z0-9]+(?:[-_.][a-z0-9]+)*", re.I)
+_NATIVE_FIELD_PREFIX = re.compile(r"^(?:all|ti|abs|au|cat|TITLE|AUTH|FIRST_AUTH|JOURNAL|DOI|EXT_ID|SRC|PUBLISHER):", re.I)
+_PUBMED_FIELD_SUFFIX = re.compile(r"\[[^\]]+\]$")
+
+
+def normalize_text(text: str) -> str:
+    """Normalize case, Unicode hyphens/dashes, and whitespace while keeping identifiers intact."""
+    value = unicodedata.normalize("NFKC", text)
+    value = _UNICODE_HYPHENS.sub("-", value)
+    return " ".join(value.casefold().split())
+
+
+def tokenize_text(text: str) -> list[str]:
+    """Extract normalized tokens, preserving scientific identifiers, numbers, and short terms."""
+    norm = normalize_text(text)
+    return _TOKEN_RE.findall(norm)
+
+
+def _strip_native_field(raw: str) -> str:
+    """Strip known provider field wrappers for local matching without corrupting identifiers."""
+    cleaned = raw.strip()
+    if cleaned.startswith('"') and cleaned.endswith('"'):
+        return cleaned[1:-1].strip()
+    cleaned = _NATIVE_FIELD_PREFIX.sub("", cleaned)
+    cleaned = _PUBMED_FIELD_SUFFIX.sub("", cleaned)
+    return cleaned.strip('"').strip()
+
+
+@dataclass(frozen=True)
+class TermNode:
+    raw: str
+    normalized: str
+    is_phrase: bool
+    tokens: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class NotNode:
+    child: QueryNode
+
+
+@dataclass(frozen=True)
+class AndNode:
+    children: tuple[QueryNode, ...]
+
+
+@dataclass(frozen=True)
+class OrNode:
+    children: tuple[QueryNode, ...]
+
+
+QueryNode = TermNode | NotNode | AndNode | OrNode
+
+
+@dataclass(frozen=True)
+class ParsedQuery:
+    raw: str
+    root: QueryNode | None
+    has_boolean: bool
+    has_negation: bool
+    positive_terms: tuple[TermNode, ...]
+    excluded_terms: tuple[TermNode, ...]
+
+
+def _collect_terms(node: QueryNode | None, *, negated: bool = False) -> tuple[list[TermNode], list[TermNode]]:
+    if node is None:
+        return [], []
+    if isinstance(node, TermNode):
+        return ([], [node]) if negated else ([node], [])
+    if isinstance(node, NotNode):
+        # Anything inside a NOT subtree is excluded and must not contribute positive terms.
+        return _collect_terms(node.child, negated=True)
+    pos_all: list[TermNode] = []
+    neg_all: list[TermNode] = []
+    for child in node.children:
+        p, n = _collect_terms(child, negated=negated)
+        pos_all.extend(p)
+        neg_all.extend(n)
+    return pos_all, neg_all
+
+
+def parse_query(query: str) -> ParsedQuery:
+    """Parse a Boolean query once into an AST with precedence: NOT > AND (explicit/implicit) > OR."""
+    tokens = _PARTS.findall(query or "")
+    if not tokens:
+        return ParsedQuery(raw=query or "", root=None, has_boolean=False, has_negation=False, positive_terms=(), excluded_terms=())
+
+    has_boolean = any(
+        tok in {"(", ")"} or tok.upper() in {"AND", "OR", "NOT"}
+        for tok in tokens
+    )
+    has_negation = any(tok.upper() == "NOT" for tok in tokens)
+    pos = 0
+
+    def peek() -> str | None:
+        return tokens[pos] if pos < len(tokens) else None
+
+    def parse_or() -> QueryNode | None:
+        nonlocal pos
+        items: list[QueryNode] = []
+        first = parse_and()
+        if first is not None:
+            items.append(first)
+        while (tok := peek()) is not None and tok.upper() == "OR":
+            pos += 1
+            nxt = parse_and()
+            if nxt is not None:
+                items.append(nxt)
+        if not items:
+            return None
+        return items[0] if len(items) == 1 else OrNode(tuple(items))
+
+    def parse_and() -> QueryNode | None:
+        nonlocal pos
+        items: list[QueryNode] = []
+        first = parse_not()
+        if first is not None:
+            items.append(first)
+        while (tok := peek()) is not None:
+            upper = tok.upper()
+            if upper == "AND":
+                pos += 1
+                nxt = parse_not()
+                if nxt is not None:
+                    items.append(nxt)
+            elif upper == "OR" or tok == ")":
+                break
+            else:
+                nxt = parse_not()
+                if nxt is not None:
+                    items.append(nxt)
+        if not items:
+            return None
+        return items[0] if len(items) == 1 else AndNode(tuple(items))
+
+    def parse_not() -> QueryNode | None:
+        nonlocal pos
+        if (tok := peek()) is not None and tok.upper() == "NOT":
+            pos += 1
+            child = parse_not()
+            return NotNode(child) if child is not None else None
+        return parse_primary()
+
+    def parse_primary() -> QueryNode | None:
+        nonlocal pos
+        tok = peek()
+        if tok is None:
+            return None
+        if tok == "(":
+            pos += 1
+            node = parse_or()
+            if peek() == ")":
+                pos += 1
+            return node
+        if tok == ")":
+            pos += 1
+            return None
+        pos += 1
+        is_phrase = tok.startswith('"') and tok.endswith('"')
+        stripped = _strip_native_field(tok)
+        norm = normalize_text(stripped)
+        toks = tuple(tokenize_text(norm))
+        if not norm and not toks:
+            return None
+        return TermNode(raw=tok, normalized=norm, is_phrase=is_phrase, tokens=toks)
+
+    root = parse_or()
+    pos_terms, neg_terms = _collect_terms(root)
+    return ParsedQuery(
+        raw=query,
+        root=root,
+        has_boolean=has_boolean,
+        has_negation=has_negation,
+        positive_terms=tuple(pos_terms),
+        excluded_terms=tuple(neg_terms),
+    )
+
+
+def _strip_negated_clauses(query: str) -> str:
+    """Remove arbitrarily nested NOT (...) and NOT term clauses from a query string."""
+    tokens = _PARTS.findall(query or "")
+    out: list[str] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        upper = tok.upper()
+        if upper == "AND" and i + 1 < len(tokens) and tokens[i + 1].upper() == "NOT":
+            i += 1
+            continue
+        if upper == "NOT":
+            i += 1
+            # Skip chained NOTs
+            while i < len(tokens) and tokens[i].upper() == "NOT":
+                i += 1
+            if i < len(tokens):
+                if tokens[i] == "(":
+                    depth = 1
+                    i += 1
+                    while i < len(tokens) and depth > 0:
+                        if tokens[i] == "(":
+                            depth += 1
+                        elif tokens[i] == ")":
+                            depth -= 1
+                        i += 1
+                else:
+                    i += 1
+            continue
+        out.append(tok)
+        i += 1
+    joined = " ".join(out)
+    joined = re.sub(r"\(\s+", "(", joined)
+    joined = re.sub(r"\s+\)", ")", joined)
+    return joined.strip()
 
 
 def positive_query(query: str) -> str:
-    """Remove explicitly excluded clauses from relevance-bearing text."""
-    cleaned = query
-    while True:
-        updated = _NEGATED_GROUP.sub(" ", cleaned)
-        if updated == cleaned:
-            break
-        cleaned = updated
-    return _NEGATED_TOKEN.sub(" ", cleaned)
+    """Remove explicitly excluded clauses (including nested NOT groups) from relevance-bearing text."""
+    return _strip_negated_clauses(query)
 
 
 def plain_query(query: str) -> str:
@@ -166,83 +374,45 @@ def plain_variants(query: str, max_variants: int = 4) -> list[str]:
     return results
 
 
+def _term_matches_haystack(term: TermNode, haystack: str) -> bool:
+    phrase = term.normalized
+    if not phrase:
+        return True
+    if " " in phrase or "-" in phrase:
+        if phrase in haystack:
+            return True
+        if "-" in phrase:
+            alt_space = phrase.replace("-", " ")
+            alt_joined = phrase.replace("-", "")
+            if alt_space in haystack:
+                return True
+            if len(alt_joined) >= 5 and re.search(rf"\b{re.escape(alt_joined)}\b", haystack):
+                return True
+        return False
+    return re.search(rf"\b{re.escape(phrase)}\b", haystack) is not None
+
+
+def _eval_node(node: QueryNode | None, haystack: str) -> bool:
+    if node is None:
+        return True
+    if isinstance(node, TermNode):
+        return _term_matches_haystack(node, haystack)
+    if isinstance(node, NotNode):
+        return not _eval_node(node.child, haystack)
+    if isinstance(node, AndNode):
+        return all(_eval_node(child, haystack) for child in node.children)
+    if isinstance(node, OrNode):
+        return any(_eval_node(child, haystack) for child in node.children)
+    return True
+
+
 def matches_boolean_query(text: str, query: str) -> bool:
     """Evaluate a Boolean query (AND/OR/NOT, parentheses, quoted phrases) against text.
 
     Precedence: NOT > AND (explicit or implicit) > OR.
-    Falls back to positive term matching if the query has malformed syntax.
     """
-    tokens = _PARTS.findall(query)
-    if not tokens:
+    parsed = parse_query(query)
+    if parsed.root is None:
         return True
-    haystack = " ".join(text.casefold().split())
-
-    def term_matches(raw: str) -> bool:
-        phrase = " ".join(raw.strip('"').casefold().split())
-        if not phrase:
-            return True
-        if " " in phrase or "-" in phrase:
-            return phrase in haystack
-        return re.search(rf"\b{re.escape(phrase)}\b", haystack) is not None
-
-    pos = 0
-
-    def peek() -> str | None:
-        return tokens[pos] if pos < len(tokens) else None
-
-    def parse_or() -> bool:
-        nonlocal pos
-        left = parse_and()
-        while (tok := peek()) is not None and tok.upper() == "OR":
-            pos += 1
-            right = parse_and()
-            left = left or right
-        return left
-
-    def parse_and() -> bool:
-        nonlocal pos
-        left = parse_not()
-        while (tok := peek()) is not None:
-            upper = tok.upper()
-            if upper == "AND":
-                pos += 1
-                right = parse_not()
-                left = left and right
-            elif upper == "OR" or tok == ")":
-                break
-            else:
-                # Implicit AND between adjacent terms / NOT / parenthesized groups.
-                right = parse_not()
-                left = left and right
-        return left
-
-    def parse_not() -> bool:
-        nonlocal pos
-        if (tok := peek()) is not None and tok.upper() == "NOT":
-            pos += 1
-            return not parse_not()
-        return parse_primary()
-
-    def parse_primary() -> bool:
-        nonlocal pos
-        tok = peek()
-        if tok is None:
-            return True
-        if tok == "(":
-            pos += 1
-            val = parse_or()
-            if peek() == ")":
-                pos += 1
-            return val
-        if tok == ")":
-            pos += 1
-            return True
-        pos += 1
-        return term_matches(tok)
-
-    try:
-        return parse_or()
-    except Exception:
-        cleaned = plain_query(query).casefold()
-        words = re.findall(r"[\w-]{2,}", cleaned)
-        return any(w in haystack for w in words) if words else True
+    haystack = normalize_text(text)
+    return _eval_node(parsed.root, haystack)

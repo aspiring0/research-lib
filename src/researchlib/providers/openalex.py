@@ -35,7 +35,8 @@ def restore_abstract(index: dict[str, list[int]] | None) -> str | None:
 
 OPENALEX_SELECT = (
     "id,doi,title,display_name,authorships,publication_year,primary_location,"
-    "type,abstract_inverted_index,cited_by_count,open_access,ids,publication_date"
+    "type,abstract_inverted_index,cited_by_count,citation_normalized_percentile,"
+    "open_access,ids,publication_date"
 )
 
 
@@ -48,13 +49,34 @@ OPENALEX_SCOPE_PARAMS = {
 }
 
 
+def _normalize_source_id(value: str | None) -> str | None:
+    if not value:
+        return None
+    suffix = str(value).strip().rsplit("/", 1)[-1].upper()
+    if suffix.startswith("S") and suffix[1:].isdigit():
+        return suffix
+    return None
+
+
 class OpenAlexProvider(Provider):
     name = "openalex"
     url = "https://api.openalex.org/works"
     sources_url = "https://api.openalex.org/sources"
 
-    def __init__(self, http: HTTPClient, per_page: int = 50, semantic_search: bool = False):
-        self.http, self.per_page, self.semantic_search = http, min(per_page, 100), semantic_search
+    def __init__(
+        self,
+        http: HTTPClient,
+        per_page: int = 60,
+        semantic_search: bool = True,
+        *,
+        rerank: bool = True,
+        venue_metrics: bool = True,
+    ):
+        self.http = http
+        self.per_page = min(per_page, 100)
+        self.semantic_search = semantic_search
+        self.rerank = rerank
+        self.venue_metrics = venue_metrics
 
     @staticmethod
     def _request_params() -> dict[str, str]:
@@ -91,10 +113,18 @@ class OpenAlexProvider(Provider):
                 params["cursor"] = cursor or "*"
             else:
                 params["page"] = int(cursor.removeprefix("p:")) if cursor else 1
-            if filters.sort == "recent" or (not has_query and filters.sort == "relevance"):
+            if filters.sort == "recent" or (not has_query and filters.sort in {"relevance", "balanced"}):
                 params["sort"] = "publication_date:desc"
             elif filters.sort == "citations":
                 params["sort"] = "cited_by_count:desc"
+            # Never pass invalid sort=balanced upstream; leave sort unset for OpenAlex relevance.
+            if (
+                filters.rerank
+                and has_query
+                and "sort" not in params
+                and cursor is None
+            ):
+                params["rerank"] = "true"
         clauses = []
         if semantic:
             from_y = filters.from_year or (int(filters.start_date[:4]) if filters.start_date else None)
@@ -135,8 +165,12 @@ class OpenAlexProvider(Provider):
         if clauses:
             params["filter"] = ",".join(clauses)
         data = self.http.get(self.name, self.url, params=params, min_interval=1.0 if semantic else 0).json()
-        records = [self._parse(item, i + 1) for i, item in enumerate(data.get("results", []))]
         meta = data.get("meta") or {}
+        reranked = bool(meta.get("reranked") is True)
+        records = [
+            self._parse(item, i + 1, reranked=reranked, semantic=semantic)
+            for i, item in enumerate(data.get("results", []))
+        ]
         if semantic:
             next_cursor = None  # semantic API has at most one 50-result page
         elif key:
@@ -153,7 +187,63 @@ class OpenAlexProvider(Provider):
             next_cursor=next_cursor,
             done=not next_cursor,
             actual_query=compiled,
+            reranked=reranked,
         )
+
+    def fetch_source_metrics(
+        self,
+        *,
+        source_ids: list[str] | None = None,
+        issns: list[str] | None = None,
+        timeout: float = 3.0,
+    ) -> tuple[dict[str, float], dict[str, float]]:
+        """Batch-fetch `summary_stats.2yr_mean_citedness` from OpenAlex `/sources` in at most one request."""
+        norm_ids = list(dict.fromkeys(
+            sid for raw in (source_ids or []) if (sid := _normalize_source_id(raw)) is not None
+        ))[:100]
+        norm_issns = list(dict.fromkeys(
+            issn for raw in (issns or []) if (issn := normalize_issn(raw)) is not None
+        ))[:100]
+        if norm_ids:
+            filter_expr = f"ids.openalex:{'|'.join(norm_ids)}"
+        elif norm_issns:
+            filter_expr = f"issn:{'|'.join(norm_issns)}"
+        else:
+            return {}, {}
+        params: dict[str, Any] = {
+            **self._request_params(),
+            "filter": filter_expr,
+            "per-page": 100,
+            "select": "id,issn,issn_l,summary_stats",
+        }
+        data = self.http.get(
+            self.name,
+            self.sources_url,
+            params=params,
+            min_interval=0,
+            cache=True,
+            timeout=timeout,
+        ).json()
+        by_id: dict[str, float] = {}
+        by_issn: dict[str, float] = {}
+        for item in data.get("results") or []:
+            stats = item.get("summary_stats") or {}
+            citedness = stats.get("2yr_mean_citedness")
+            if citedness is None:
+                continue
+            try:
+                val = float(citedness)
+            except (TypeError, ValueError):
+                continue
+            sid = _normalize_source_id(item.get("id"))
+            if sid:
+                by_id[sid] = val
+            raw_issns = [*(item.get("issn") or []), *([item["issn_l"]] if item.get("issn_l") else [])]
+            for raw_issn in raw_issns:
+                norm = normalize_issn(str(raw_issn))
+                if norm:
+                    by_issn[norm] = val
+        return by_id, by_issn
 
     def resolve_venue(self, name: str) -> Venue | None:
         """Resolve an arbitrary journal name via OpenAlex /sources to its verified ISSNs."""
@@ -325,7 +415,14 @@ class OpenAlexProvider(Provider):
             raise ValueError("invalid OpenAlex result count")
         return [self._parse(item, i + 1) for i, item in enumerate(data["results"])], total
 
-    def _parse(self, item: dict[str, Any], rank: int | None) -> PaperRecord:
+    def _parse(
+        self,
+        item: dict[str, Any],
+        rank: int | None,
+        *,
+        reranked: bool = False,
+        semantic: bool = False,
+    ) -> PaperRecord:
         location = item.get("primary_location") or {}
         source = location.get("source") or {}
         oa = item.get("open_access") or {}
@@ -347,12 +444,48 @@ class OpenAlexProvider(Provider):
         arxiv_id = extract_arxiv_id(doi=doi, url=landing_url)
         doc_type = item.get("type")
         pub_status = "preprint" if doc_type == "preprint" else ("published" if item.get("publication_date") else None)
+        journal_oa_id = _normalize_source_id(source.get("id"))
+        raw_issns = [*(source.get("issn") or []), *([source["issn_l"]] if source.get("issn_l") else [])]
+        journal_issns = list(dict.fromkeys(
+            norm for raw in raw_issns if (norm := normalize_issn(str(raw))) is not None
+        ))
+        cnp_obj = item.get("citation_normalized_percentile") or {}
+        cnp_val: float | None = None
+        if isinstance(cnp_obj, dict) and cnp_obj.get("value") is not None:
+            try:
+                cnp_val = min(max(float(cnp_obj["value"]), 0.0), 1.0)
+            except (TypeError, ValueError):
+                cnp_val = None
+        rerank_score: float | None = None
+        reranked_by: str | None = None
+        if reranked and item.get("rerank_score") is not None:
+            try:
+                rerank_score = float(item["rerank_score"])
+                reranked_by = self.name
+            except (TypeError, ValueError):
+                pass
+        elif reranked and rank is not None:
+            rerank_score = round(1.0 / (1.0 + (rank - 1) / 20.0), 6)
+            reranked_by = self.name
+        semantic_score: float | None = None
+        semantic_source: str | None = None
+        if semantic:
+            if item.get("relevance_score") is not None:
+                try:
+                    semantic_score = float(item["relevance_score"])
+                except (TypeError, ValueError):
+                    semantic_score = None
+            if semantic_score is None and rank is not None:
+                semantic_score = round(1.0 / (1.0 + (rank - 1) / 10.0), 6)
+            semantic_source = self.name
         return PaperRecord(
             title=item.get("title") or item.get("display_name") or "[untitled]",
             authors=author_names(authors),
             year=item.get("publication_year"),
             published_date=item.get("publication_date"),
             journal=source.get("display_name"),
+            journal_openalex_id=journal_oa_id,
+            journal_issns=journal_issns,
             document_type=doc_type,
             doi=doi,
             pmid=pmid,
@@ -367,17 +500,25 @@ class OpenAlexProvider(Provider):
             source=self.name,
             source_rank=rank,
             citation_count=item.get("cited_by_count"),
+            citation_normalized_percentile=cnp_val,
+            citation_percentile_source=self.name if cnp_val is not None else None,
+            rerank_score=rerank_score,
+            reranked_by=reranked_by,
+            semantic_score=semantic_score,
+            semantic_source=semantic_source,
             field_sources=provenance(
                 self.name,
                 title=item.get("title"),
                 authors=authors,
                 year=item.get("publication_year"),
                 journal=source.get("display_name"),
+                journal_openalex_id=journal_oa_id,
                 doi=item.get("doi"),
                 pmid=pmid,
                 abstract=abstract,
                 oa_url=oa.get("oa_url"),
                 citation_count=item.get("cited_by_count"),
+                citation_normalized_percentile=cnp_val,
             ),
             raw=item,
         )

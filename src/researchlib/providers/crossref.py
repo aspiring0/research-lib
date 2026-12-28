@@ -9,6 +9,7 @@ import httpx
 from ..http import HTTPClient
 from ..models import Author, DiscoveryPage, PaperRecord, SearchFilters
 from ..query import plain_query
+from ..venues import normalize_issn
 from .base import Provider
 from .utils import clean_text, extract_arxiv_id, normalize_doi, parse_author_spec, provenance
 
@@ -17,7 +18,7 @@ class CrossrefProvider(Provider):
     name = "crossref"
     url = "https://api.crossref.org/works"
 
-    def __init__(self, http: HTTPClient, per_page: int = 50):
+    def __init__(self, http: HTTPClient, per_page: int = 60):
         self.http, self.per_page = http, min(per_page, 1000)
 
     def _headers(self) -> dict[str, str]:
@@ -39,7 +40,7 @@ class CrossrefProvider(Provider):
         params: dict[str, Any] = {
             "rows": rows,
             "cursor": cursor or "*",
-            "select": "DOI,title,author,published,published-print,published-online,container-title,type,abstract,URL",
+            "select": "DOI,title,author,published,published-print,published-online,container-title,type,abstract,URL,ISSN",
         }
         if query and query.strip():
             query_param = "query.title" if filters.scope == "title" else "query.bibliographic"
@@ -172,6 +173,11 @@ class CrossrefProvider(Provider):
                 authors.append(Author(name=name, orcid=author.get("ORCID")))
         titles = item.get("title") or []
         containers = item.get("container-title") or []
+        journal_issns = list(dict.fromkeys(
+            norm
+            for raw_issn in (item.get("ISSN") or [])
+            if (norm := normalize_issn(str(raw_issn))) is not None
+        ))
         abstract = clean_text(item.get("abstract"))
         doc_type = item.get("type")
         doi = normalize_doi(item.get("DOI"))
@@ -183,6 +189,7 @@ class CrossrefProvider(Provider):
             year=self._date_year(item),
             published_date=self._published_date(item),
             journal=containers[0] if containers else None,
+            journal_issns=journal_issns,
             document_type=doc_type,
             doi=doi,
             arxiv_id=arxiv_id,

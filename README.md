@@ -14,7 +14,7 @@ ResearchLib is a **stateless** Python **MCP server (stdio)** and **CLI** for sci
 | Preprint tracking | **arXiv, bioRxiv, medRxiv** (all enabled by default); full-window keyword search for bioRxiv/medRxiv via Europe PMC with direct bioRxiv/medRxiv API fallback |
 | Watchlists | Explicit one-click presets in `config/watchlists.yml` directly listing `venues` (journal names), `preprint_sources`, `categories`, and `query`—never silently applied to `search_papers` |
 | Deduplication | Conservative transitive DOI / `published_doi` / PMID / PMCID / OpenAlex / arXiv matching; preserves citation counts and links preprints with published journal versions |
-| Search ranking & sorting | Default `sort="relevance"` uses deterministic lexical + BM25 + rank fusion (citations never implicitly boost relevance); explicit `sort="recent"` and `sort="citations"` supported |
+| Search ranking & sorting | Topic queries default to `sort="balanced"` (query-aware topic tiers + recency, citation/journal signals, multi-source consensus, and `preprint_policy="auto"` cap); author-only defaults to `sort="recent"`; explicit `sort="relevance"` uses only topic relevance + source rank fusion (never citations/journal/age/preprint cap); `sort="citations"` also supported |
 | Metadata & abstracts | On-demand via `get_papers` (1–15 IDs); DOI lookups merge **OpenAlex + Europe PMC + Crossref** with per-ID failure attribution |
 | Citation neighborhoods | `get_related_papers` via OpenAlex for any DOI, OpenAlex ID, PMID, or arXiv ID; selectable `direction` (`both\|references\|citations`) and `sort` (`citations\|recent`) |
 | Errors & coverage | Unified `status` (`ok\|partial\|error\|not_found\|invalid`), `has_more`, and per-source `failures`; coverage is **not** guaranteed exhaustive |
@@ -87,7 +87,11 @@ ResearchLib resolves config files in this order so the CLI works from **any work
 - `config/venues.yml`: optional fast local catalog of common journal names, aliases, and verified ISSNs. Any journal name not listed here (e.g. `"Cell Genomics"`) is resolved automatically via OpenAlex `/sources`, or you can pass an ISSN directly.
 - `config/watchlists.yml`: explicit one-click tracking presets listing `venues` (journal names), `preprint_sources`, `categories`, `query`, and default `days`.
 
-To opt into OpenAlex semantic search in `mode="deep"`, set `semantic_search: true` under `providers.openalex` in `config/default.yaml`.
+OpenAlex enhancements (`rerank` in quick balanced mode, `deep_semantic` in deep mode, and batched `venue_metrics` via `/sources`) consume OpenAlex free-tier/API credits and can be disabled independently under `providers.openalex` in `config/default.yaml`. Legacy configs with `semantic_search: false` keep deep semantic disabled. Optional `preference` (0–1) may be set per journal in `config/venues.yml` (default: unset).
+
+Offline preview accepts local journal names, aliases, slugs and valid ISSNs.
+It reports unrecognized names without querying OpenAlex. The catalog includes
+10 additional journals for explicit selection only. The default set remains 22.
 
 ### Configured watchlists (`config/watchlists.yml`)
 
@@ -131,7 +135,7 @@ Use the absolute path printed by the installer or returned by `command -v rlib-m
 
 | Tool | Key Arguments | Purpose |
 |---|---|---|
-| `search_papers` | `query` (optional if `author` set), `sources`, `scope="title_abstract"\|"title_abstract_keywords"\|"title"\|"all"\|"semantic"`, `mode="quick"\|"deep"`, `sort="relevance"\|"recent"\|"citations"`, `limit=10`, `from_year`, `to_year`, `from_date`, `to_date`, `author` (name/ORCID/OpenAlex `A...`, single or list), `author_role="any"\|"first"\|"last"\|"corresponding"`, `author_match="any"\|"all"`, `venue`, `include_preprints=True`, `output="compact"\|"full"` | Faithful multi-source literature search by query, author, or both; defaults to title+abstract scope and compact output |
+| `search_papers` | `query` (optional if `author` set), `sources`, `scope="title_abstract"\|"title_abstract_keywords"\|"title"\|"all"\|"semantic"`, `mode="quick"\|"deep"`, `sort="balanced"\|"relevance"\|"recent"\|"citations"` (`None` auto-selects `balanced` with query, `recent` for author-only), `limit=10`, `from_year`, `to_year`, `from_date`, `to_date`, `author` (name/ORCID/OpenAlex `A...`, single or list), `author_role="any"\|"first"\|"last"\|"corresponding"`, `author_match="any"\|"all"`, `venue`, `include_preprints=True`, `preprint_policy="auto"\|"unrestricted"`, `output="compact"\|"full"` | Faithful multi-source literature search by query, author, or both; defaults to title+abstract scope, balanced topic-first ranking, and compact output |
 | `get_papers` | `identifiers: list[str]` (1–15), `output="full"\|"compact"` | Verified metadata and available abstracts for DOI, PMID, OpenAlex, or arXiv IDs (replaces legacy `get_paper_details` + `lookup_doi`) |
 | `get_related_papers` | `identifier`, `direction="both"\|"references"\|"citations"`, `sort="citations"\|"recent"`, `limit=10`, `from_year`, `output="compact"\|"full"` | Outgoing references and/or incoming citing works via OpenAlex for any supported ID |
 | `track_venues` | `days=7`, `venues`, `query`, `scope="title_abstract"`, `from_date`, `to_date`, `article_types="articles"\|"all"`, `limit=20`, `output="compact"\|"full"` | Recent journal articles by any journal name(s), alias(es), slug(s), or ISSN(s), with optional keyword filter |
@@ -174,6 +178,12 @@ In interactive mode you can:
 ### CLI examples by workflow
 
 #### 1. Multi-source search (`rlib search`)
+
+Use `rlib search "star formation" --explain` for title matches, source ranks,
+keyword and BM25 scores, and the active sort order in text output. Text and
+interactive searches distinguish candidate limits from display limits. Suggested
+commands preserve filters and run only when you invoke them. A larger display
+limit can show more ranked papers, up to 100. It cannot expand candidate coverage.
 
 ```bash
 # Basic search (space-separated terms use implicit AND; defaults to title+abstract scope)
@@ -266,6 +276,10 @@ rlib watch -v "Nature,Bioinformatics,Cell Genomics" --days 7
 rlib watch -v "Nature Methods" -v "Cell Host & Microbe" -q "protein design" --days 14
 rlib watch -v "Nature,Science" -q "microprotein" --scope title --from-date 2026-12-01 --to-date 2026-12-15
 
+# Validate a preset locally, including venue names, ISSNs, sources and date window
+rlib watch gmgc-resources --preview
+rlib track watchlist gmgc-resources --days 14 --preview -f json
+
 # Run a watchlist preset from config/watchlists.yml (with optional overrides)
 rlib watch gmgc-resources --days 30
 rlib watch smorf-prediction --scope title_abstract_keywords --days 14
@@ -314,12 +328,12 @@ Run `rlib --help` or `rlib <command> --help` at any time for inline help.
 
 | Command | Positional args | Specific options |
 |---|---|---|
-| `rlib search [query]` | optional `query` (Boolean `AND`/`OR`/`NOT` and quoted phrases; optional if `-a` is set) | `-s, --sources` (`openalex`, `europe_pmc`, `pubmed`, `crossref`, `arxiv`; CSV/repeatable); `--scope`; `--mode quick\|deep` (default `quick`); `--sort relevance\|recent\|citations` (default `relevance` with query, `recent` for author-only); `--from-year`, `--to-year`; `--from-date`, `--to-date` (`YYYY-MM-DD`); `-a, --author` (name, ORCID `0000-...`, or OpenAlex `A...`; repeatable or `;`-separated); `--author-role any\|first\|last\|corresponding`; `--author-match any\|all`; `-v, --venue` (slug, name, or ISSN; repeatable/CSV); `--no-preprints` |
+| `rlib search [query]` | optional `query` (Boolean `AND`/`OR`/`NOT` and quoted phrases; optional if `-a` is set) | `-s, --sources` (`openalex`, `europe_pmc`, `pubmed`, `crossref`, `arxiv`; CSV/repeatable); `--scope`; `--mode quick\|deep` (default `quick`); `--sort balanced\|relevance\|recent\|citations` (default `balanced` with query, `recent` for author-only); `--from-year`, `--to-year`; `--from-date`, `--to-date` (`YYYY-MM-DD`); `-a, --author` (name, ORCID `0000-...`, or OpenAlex `A...`; repeatable or `;`-separated); `--author-role any\|first\|last\|corresponding`; `--author-match any\|all`; `-v, --venue` (slug, name, or ISSN; repeatable/CSV); `--no-preprints`; `--preprint-policy auto\|unrestricted`; `--explain` (text only) |
 | `rlib get <id>...` | 1–15 IDs (DOI, PMID, OpenAlex `W...`, arXiv) | `--output full\|compact` (default `full`); `-f, --format text\|markdown\|bibtex\|json` |
 | `rlib related <id>` | `identifier` (DOI, OpenAlex `W...`, PMID, or arXiv) | `-d, --direction both\|references\|citations` (default `both`); `--sort citations\|recent` (default `citations`); `--from-year`; `-n, --limit` (per list, default `10`) |
 | `rlib track venues` | — | `-v, --venue` (any journal name, slug, alias, or ISSN; repeatable/CSV; unknown names auto-resolved via OpenAlex); `-q, --query` (keyword filter); `--scope`; `--days` (default `7`); `--from-date`, `--to-date`; `--all-types` (include editorials/corrections instead of research articles only); `-n, --limit` (default `20`) |
 | `rlib track preprints` | — | `-q, --query` (keyword filter); `--scope`; `-s, --sources` (`arxiv`, `biorxiv`, `medrxiv`; default all three); `-c, --category` (arXiv/bioRxiv category; repeatable/CSV); `--days` (default `7`); `--from-date`, `--to-date`; `-n, --limit` (default `20`) |
-| `rlib watch [name]` / `rlib track watchlist <name>` | optional `name` (watchlist slug from `watchlists.yml`; omit when passing `-v`) | `-v, --venue` (custom journal names/ISSNs; overrides preset journals if `name` is given); `-q, --query` (keyword filter when watching custom journals); `--scope`; `--days`; `--from-date`, `--to-date`; `--all-types`; `-n, --limit` |
+| `rlib watch [name]` / `rlib track watchlist <name>` | optional `name` (watchlist slug from `watchlists.yml`; omit when passing `-v`) | `-v, --venue` (custom journal names/ISSNs; overrides preset journals if `name` is given); `-q, --query` (keyword filter when watching custom journals); `--scope`; `--days`; `--from-date`, `--to-date`; `--all-types`; `-n, --limit`; `--preview` (named presets, text or JSON) |
 | `rlib venues` | — | `-f, --format text\|json` |
 | `rlib watchlists` | — | `-f, --format text\|json` |
 | `rlib doctor` | — | `-f, --format text\|json` (shows resolved config paths, enabled providers, env key presence) |

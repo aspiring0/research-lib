@@ -23,6 +23,8 @@ mcp = MCPServer(
 
 
 ScopeLiteral = Literal["title_abstract", "title_abstract_keywords", "title", "all", "semantic"]
+SortLiteral = Literal["balanced", "relevance", "recent", "citations"]
+PreprintPolicyLiteral = Literal["auto", "unrestricted"]
 AuthorRoleLiteral = Literal["any", "first", "last", "corresponding"]
 AuthorMatchLiteral = Literal["any", "all"]
 
@@ -33,7 +35,7 @@ def search_papers(
     sources: list[str] | None = None,
     scope: ScopeLiteral = "title_abstract",
     mode: Literal["quick", "deep"] = "quick",
-    sort: Literal["relevance", "recent", "citations"] | None = None,
+    sort: SortLiteral | None = None,
     limit: int = 10,
     from_year: int | None = None,
     to_year: int | None = None,
@@ -44,12 +46,16 @@ def search_papers(
     author_match: AuthorMatchLiteral = "any",
     venue: str | list[str] | None = None,
     include_preprints: bool = True,
+    preprint_policy: PreprintPolicyLiteral = "auto",
     output: Literal["compact", "full"] = "compact",
 ) -> dict[str, Any]:
     """Search OpenAlex, Europe PMC, PubMed, Crossref, and arXiv; merge and rank results.
 
-    Provide `query`, `author`, or both. `author` accepts names, ORCIDs (0000-...), or OpenAlex
-    Author IDs (A...); pass a list for multiple authors with `author_match='any'` (OR) or `'all'` (AND).
+    Provide `query`, `author`, or both. `sort=None` defaults to `'balanced'` (topic-first with
+    recency, citation/journal signals, and preprint cap) for topic queries, or `'recent'` for
+    author-only searches. Explicit `sort='relevance'` uses only topic relevance and source rank
+    fusion (never citations/journal/age/preprint cap). Use `preprint_policy='unrestricted'` to
+    lift the balanced preprint cap; `include_preprints=False` strictly excludes preprints.
     Defaults to scope='title_abstract' and compact output (call get_papers for full abstracts).
     """
     return facade.search_papers(
@@ -68,6 +74,7 @@ def search_papers(
         author_match=author_match,
         venue=venue,
         include_preprints=include_preprints,
+        preprint_policy=preprint_policy,
         output=output,
     )
 

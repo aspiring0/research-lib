@@ -5,6 +5,7 @@ from typing import Any
 from ..http import HTTPClient
 from ..models import Author, DiscoveryPage, PaperRecord, SearchFilters
 from ..query import europe_pmc_query
+from ..venues import normalize_issn
 from .base import Provider
 from .utils import extract_arxiv_id, normalize_doi, normalize_pmcid, normalize_pmid, parse_author_spec, provenance, year_from
 
@@ -13,7 +14,7 @@ class EuropePMCProvider(Provider):
     name = "europe_pmc"
     url = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 
-    def __init__(self, http: HTTPClient, per_page: int = 50):
+    def __init__(self, http: HTTPClient, per_page: int = 60):
         self.http, self.per_page = http, min(per_page, 1000)
 
     def discover(
@@ -143,7 +144,13 @@ class EuropePMCProvider(Provider):
             if name:
                 authors.append(Author(name=name, orcid=orcid))
         abstract = item.get("abstractText")
-        source_name = item.get("journalInfo", {}).get("journal", {}).get("title") or item.get("bookOrReportDetails", {}).get("publisher") or item.get("source")
+        journal_obj = (item.get("journalInfo") or {}).get("journal") or {}
+        source_name = journal_obj.get("title") or (item.get("bookOrReportDetails") or {}).get("publisher") or item.get("source")
+        journal_issns = list(dict.fromkeys(
+            norm
+            for raw_issn in (journal_obj.get("issn"), journal_obj.get("essn"))
+            if (norm := normalize_issn(str(raw_issn))) is not None
+        ))
         fulltext_urls = item.get("fullTextUrlList", {}).get("fullTextUrl", [])
         oa_url = next((entry.get("url") for entry in fulltext_urls if entry.get("url")), None) if item.get("isOpenAccess") == "Y" else None
         is_preprint = item.get("source") == "PPR"
@@ -156,6 +163,7 @@ class EuropePMCProvider(Provider):
             authors=authors,
             year=year_from(item.get("firstPublicationDate") or item.get("pubYear")),
             journal=source_name,
+            journal_issns=journal_issns,
             published_date=item.get("firstPublicationDate"),
             document_type="preprint" if is_preprint else item.get("pubType"),
             doi=doi,

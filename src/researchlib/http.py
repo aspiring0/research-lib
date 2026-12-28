@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
 import threading
 import time
 from collections import defaultdict
@@ -14,6 +15,17 @@ from typing import Any, Callable
 import httpx
 
 from .config import HTTPSettings
+
+_SECRET_PARAM_RE = re.compile(r"(?i)([?&](?:api_key|mailto|email)=)[^&\s'\"]+")
+_URL_RE = re.compile(r"https?://[^\s'\"]+")
+
+
+def sanitize_error_message(message: str, *, max_len: int = 240) -> str:
+    """Redact credentials, emails, and full query-bearing URLs from error strings."""
+    cleaned = _SECRET_PARAM_RE.sub(r"\1[REDACTED]", message)
+    # Strip query strings from any URL in error messages so tokens/emails never leak.
+    cleaned = _URL_RE.sub(lambda m: m.group(0).split("?", 1)[0], cleaned)
+    return cleaned[:max_len]
 
 
 class RequestBudgetExceeded(RuntimeError):
@@ -56,6 +68,8 @@ class HTTPClient:
         self.settings = settings
         self.sleep, self.monotonic, self.wall_clock, self.jitter = sleep, monotonic, wall_clock, jitter
         self.counts: dict[str, int] = defaultdict(int)
+        self.cache_hits: dict[str, int] = defaultdict(int)
+        self.cache_misses: dict[str, int] = defaultdict(int)
         self._states: dict[str, SourceState] = defaultdict(SourceState)
         self._source_locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
         self._cache: dict[str, CacheEntry] = {}
@@ -65,52 +79,77 @@ class HTTPClient:
     def close(self) -> None:
         self.client.close()
 
+    def _cache_lookup(self, key: str, url: str, params: dict[str, Any]) -> httpx.Response | None:
+        with self._cache_lock:
+            entry = self._cache.get(key)
+            if entry and entry.expires_at > self.wall_clock():
+                return httpx.Response(
+                    entry.status_code, headers=entry.headers, content=entry.body,
+                    request=httpx.Request("GET", url, params=params),
+                )
+        return None
+
+    def _cache_store(self, key: str, response: httpx.Response) -> None:
+        with self._cache_lock:
+            if len(self._cache) >= self.settings.max_cache_entries:
+                now = self.wall_clock()
+                self._cache = {k: v for k, v in self._cache.items() if v.expires_at > now}
+                if len(self._cache) >= self.settings.max_cache_entries:
+                    self._cache.pop(next(iter(self._cache)))
+            # HTTPX automatically decompresses response.content. Remove representation/transfer
+            # headers describing the original encoded wire payload so cached hits do not
+            # trigger double decompression.
+            cached_headers = {
+                name: value
+                for name, value in response.headers.items()
+                if name.lower() not in {
+                    "content-encoding", "content-length", "transfer-encoding"
+                }
+            }
+            self._cache[key] = CacheEntry(
+                response.status_code, cached_headers, response.content,
+                self.wall_clock() + self.settings.memory_cache_ttl_seconds,
+            )
+
     def get(
-        self, source: str, url: str, *, params: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None, min_interval: float = 0, cache: bool = True,
+        self,
+        source: str,
+        url: str,
+        *,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+        min_interval: float = 0,
+        cache: bool = True,
+        timeout: float | None = None,
     ) -> httpx.Response:
         params = {key: value for key, value in (params or {}).items() if value is not None}
         key = hashlib.sha256(json.dumps([source, url, params, headers], sort_keys=True, default=str).encode()).hexdigest()
         if cache:
-            with self._cache_lock:
-                entry = self._cache.get(key)
-                if entry and entry.expires_at > self.wall_clock():
-                    return httpx.Response(
-                        entry.status_code, headers=entry.headers, content=entry.body,
-                        request=httpx.Request("GET", url, params=params),
-                    )
+            hit = self._cache_lookup(key, url, params)
+            if hit is not None:
+                self.cache_hits[source] += 1
+                return hit
         with self._source_locks[source]:
-            response = self._get_with_retry(source, url, params, headers, min_interval)
-        if cache and self.settings.memory_cache_ttl_seconds > 0:
-            with self._cache_lock:
-                if len(self._cache) >= self.settings.max_cache_entries:
-                    now = self.wall_clock()
-                    self._cache = {k: v for k, v in self._cache.items() if v.expires_at > now}
-                    if len(self._cache) >= self.settings.max_cache_entries:
-                        self._cache.pop(next(iter(self._cache)))
-                # HTTPX automatically decompresses response.content. Reusing the
-                # upstream Content-Encoding header with those already-decoded
-                # bytes makes HTTPX attempt to decompress a second time when a
-                # cached Response is reconstructed (httpx.DecodingError).
-                # Remove the representation/transfer headers describing the
-                # original encoded wire payload, and let HTTPX calculate the
-                # decoded body length when serving cache hits.
-                cached_headers = {
-                    name: value
-                    for name, value in response.headers.items()
-                    if name.lower() not in {
-                        "content-encoding", "content-length", "transfer-encoding"
-                    }
-                }
-                self._cache[key] = CacheEntry(
-                    response.status_code, cached_headers, response.content,
-                    self.wall_clock() + self.settings.memory_cache_ttl_seconds,
-                )
-        return response
+            if cache:
+                hit = self._cache_lookup(key, url, params)
+                if hit is not None:
+                    self.cache_hits[source] += 1
+                    return hit
+            self.cache_misses[source] += 1
+            response = self._get_with_retry(source, url, params, headers, min_interval, timeout=timeout)
+            if cache and self.settings.memory_cache_ttl_seconds > 0:
+                self._cache_store(key, response)
+            return response
 
     def _get_with_retry(
-        self, source: str, url: str, params: dict[str, Any], headers: dict[str, str] | None,
+        self,
+        source: str,
+        url: str,
+        params: dict[str, Any],
+        headers: dict[str, str] | None,
         min_interval: float,
+        *,
+        timeout: float | None = None,
     ) -> httpx.Response:
         state = self._states[source]
         now = self.monotonic()
@@ -132,7 +171,10 @@ class HTTPClient:
                 if wait_for_slot > 0:
                     self.sleep(wait_for_slot)
             self.counts[source] += 1
-            response = self.client.get(url, params=params, headers=headers)
+            req_kwargs: dict[str, Any] = {"params": params, "headers": headers}
+            if timeout is not None:
+                req_kwargs["timeout"] = timeout
+            response = self.client.get(url, **req_kwargs)
             state.last_request_at = self.monotonic()
             if response.status_code not in {429, 500, 502, 503, 504}:
                 response.raise_for_status()

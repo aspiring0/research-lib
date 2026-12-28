@@ -36,3 +36,24 @@ def load_watchlists(path: str | Path) -> dict[str, Watchlist]:
         slug: Watchlist(slug=slug, **values)
         for slug, values in (data.get("watchlists") or {}).items()
     }
+
+
+def load_preview_preset(path: Path, slug: str) -> Watchlist:
+    """Check the selected preset strictly without changing live config compatibility."""
+    try:
+        data = yaml.safe_load(path.read_text())
+        if not isinstance(data, dict) or set(data) != {"watchlists"} or not isinstance(data["watchlists"], dict):
+            raise ValueError("expected a single watchlists mapping")
+        presets = data["watchlists"]
+        if slug not in presets:
+            raise ValueError(f"unknown watchlist {slug}. Choose from {', '.join(map(str, presets))}")
+        values = presets[slug]
+        if not isinstance(values, dict):
+            raise ValueError("expected a mapping of watchlist fields")
+        fields = set(Watchlist.model_fields) - {"slug"}
+        unknown = set(values) - fields
+        if unknown:
+            raise ValueError(f"unknown fields {', '.join(map(str, unknown))}. Use {', '.join(sorted(fields))}")
+        return Watchlist(slug=slug, **values)
+    except (OSError, yaml.YAMLError) as exc:
+        raise ValueError(f"check YAML syntax and file access: {exc}") from exc

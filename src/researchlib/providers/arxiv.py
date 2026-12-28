@@ -16,7 +16,7 @@ class ArxivProvider(Provider):
     name = "arxiv"
     url = "https://export.arxiv.org/api/query"
 
-    def __init__(self, http: HTTPClient, page_size: int = 50, min_interval: float = 3.0):
+    def __init__(self, http: HTTPClient, page_size: int = 60, min_interval: float = 3.0):
         self.http = http
         self.page_size = min(max(page_size, 1), 2000)
         self.min_interval = max(min_interval, 3.0)

@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import re
+from difflib import get_close_matches
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
+
+import yaml
 
 from .config import DEFAULT_PREPRINT_SOURCES, VALID_SEARCH_SCOPES, Settings
 from .http import HTTPClient
@@ -17,8 +20,8 @@ from .providers.europe_pmc import EuropePMCProvider
 from .providers.openalex import OpenAlexProvider
 from .providers.utils import parse_iso_date
 from .query import matches_boolean_query
-from .venues import Venue, find_venue, load_venues
-from .watchlists import load_watchlists
+from .venues import Venue, find_venue, load_venues, normalize_issn
+from .watchlists import Watchlist, load_preview_preset, load_watchlists
 
 SUPPORTED_PREPRINT_SOURCES = set(DEFAULT_PREPRINT_SOURCES)
 
@@ -38,6 +41,67 @@ def resolve_date_window(
     if start > end:
         raise ValueError("from_date must be <= to_date")
     return start.isoformat(), end.isoformat()
+
+
+def _watchlist_options(settings: Settings, wl: Watchlist, scope, days, limit, venues, from_date, to_date, today):
+    effective_scope = scope or wl.scope or settings.search.default_scope
+    if effective_scope not in VALID_SEARCH_SCOPES:
+        raise ValueError(f"unsupported scope: {effective_scope}; available: {', '.join(VALID_SEARCH_SCOPES)}")
+    effective_days = days if days is not None else wl.days
+    effective_limit = min(max(limit if limit is not None else (wl.limit or 20), 1), 100)
+    effective_venues = venues if venues is not None else (wl.venues or None)
+    start, end = resolve_date_window(
+        days=effective_days, from_date=from_date, to_date=to_date, today=today
+    )
+
+    return effective_scope, effective_days, effective_limit, effective_venues, start, end
+
+
+def preview_watchlist(settings: Settings, name: str, *, venues=None, scope=None, days=None,
+                      from_date=None, to_date=None, limit=None) -> dict:
+    """Resolve the selected preset locally, without constructing an HTTP client."""
+    path = settings.tracking.watchlists_file
+    catalog_path = settings.tracking.venues_file
+    slug = name.strip()
+    try:
+        wl = load_preview_preset(path, slug)
+        scope, days, limit, requested, start, end = _watchlist_options(
+            settings, wl, scope, days, limit, venues, from_date, to_date, None
+        )
+        if days < 1:
+            raise ValueError("use a positive number of days")
+        sources = []
+        if wl.tracks_preprints or not requested:
+            raw = wl.preprint_sources or settings.tracking.default_preprint_sources
+            sources = list(dict.fromkeys(item.strip().lower() for item in raw))
+            if not sources or set(sources) - SUPPORTED_PREPRINT_SOURCES:
+                raise ValueError(f"invalid preprint sources {sources}. Use {', '.join(DEFAULT_PREPRINT_SOURCES)}")
+        journals = {}
+        if requested:
+            try:
+                catalog = load_venues(catalog_path)
+            except (ValueError, TypeError, AttributeError, OSError, yaml.YAMLError) as exc:
+                raise ValueError(f"check journal definitions in {catalog_path}: {exc}") from exc
+            for raw in requested:
+                try:
+                    venue = find_venue(catalog, raw)
+                except ValueError as exc:
+                    choices = list(catalog) + [item.name for item in catalog.values()]
+                    close = get_close_matches(raw, choices, n=1)
+                    hint = f"Try {close[0]!r} or " if close else "Use "
+                    raise ValueError(f"{exc}. {hint}a valid ISSN or a journal in {catalog_path}") from exc
+                if not venue.issns or not all(normalize_issn(code) for code in venue.issns):
+                    raise ValueError(f"set valid ISSNs for {venue.slug} in {catalog_path}")
+                journals[venue.slug] = {"name": venue.name, "issns": venue.issns}
+    except (ValueError, OverflowError) as exc:
+        raise ValueError(f"{path} [{slug}]: {exc}") from exc
+    return {
+        "watchlist": slug, "config": str(path), "query": wl.query, "scope": scope,
+        "window_start": start, "window_end": end, "limit": limit, "venues": journals,
+        "journal_sources": ["openalex", "crossref"] if journals else [],
+        "crossref_mode": ("supplement" if len(journals) <= 5 else "fallback") if journals else None,
+        "preprint_sources": sources, "categories": wl.categories,
+    }
 
 
 def _matches_query_locally(record: PaperRecord, query: str, *, title_only: bool = False) -> bool:
@@ -416,16 +480,9 @@ class RealtimeTracker:
             available = ", ".join(sorted(self.watchlists)) or "(none)"
             raise ValueError(f"unknown watchlist: {name}; available: {available}")
         wl = self.watchlists[slug]
-        effective_scope = scope or wl.scope or self.settings.search.default_scope
-        if effective_scope not in VALID_SEARCH_SCOPES:
-            raise ValueError(f"unsupported scope: {effective_scope}; available: {', '.join(VALID_SEARCH_SCOPES)}")
-        effective_days = days if days is not None else wl.days
-        effective_limit = min(max(limit if limit is not None else (wl.limit or 20), 1), 100)
-        effective_venues = venues if venues is not None else (wl.venues or None)
-        start, end = resolve_date_window(
-            days=effective_days, from_date=from_date, to_date=to_date, today=today
+        effective_scope, effective_days, effective_limit, effective_venues, start, end = _watchlist_options(
+            self.settings, wl, scope, days, limit, venues, from_date, to_date, today
         )
-
         jobs = []
         if effective_venues:
             jobs.append((

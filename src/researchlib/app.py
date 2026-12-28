@@ -7,7 +7,7 @@ import re
 from functools import lru_cache
 from typing import Any, Literal
 
-from .config import VALID_SEARCH_SCOPES, load_settings
+from .config import VALID_PREPRINT_POLICIES, VALID_SEARCH_SCOPES, load_settings
 from .details import DetailsService, compact_paper
 from .http import HTTPClient
 from .models import RealtimeSearchResult, RelatedPapersResult, SearchFilters, TrackResult
@@ -35,6 +35,7 @@ def _shared_http() -> HTTPClient:
 def _search_payload(result: RealtimeSearchResult, output: str) -> dict[str, Any]:
     data = _dump(result)
     if output == "compact":
+        data.pop("ranking_notes", None)
         data["results"] = [
             compact_paper(hit.paper, extra={"score": hit.score, "sources": hit.sources})
             for hit in result.results
@@ -68,6 +69,8 @@ def _related_payload(result: RelatedPapersResult, output: str) -> dict[str, Any]
 
 
 ScopeLiteral = Literal["title_abstract", "title_abstract_keywords", "title", "all", "semantic"]
+SortLiteral = Literal["balanced", "relevance", "recent", "citations"]
+PreprintPolicyLiteral = Literal["auto", "unrestricted"]
 AuthorRoleLiteral = Literal["any", "first", "last", "corresponding"]
 AuthorMatchLiteral = Literal["any", "all"]
 
@@ -86,7 +89,7 @@ def search_papers(
     sources: list[str] | None = None,
     scope: ScopeLiteral | None = None,
     mode: Literal["quick", "deep"] = "quick",
-    sort: Literal["relevance", "recent", "citations"] | None = None,
+    sort: SortLiteral | None = None,
     limit: int = 10,
     from_year: int | None = None,
     to_year: int | None = None,
@@ -97,6 +100,7 @@ def search_papers(
     author_match: AuthorMatchLiteral = "any",
     venue: str | list[str] | None = None,
     include_preprints: bool = True,
+    preprint_policy: PreprintPolicyLiteral = "auto",
     output: Literal["compact", "full"] = "compact",
     on_progress: ProgressCallback | None = None,
 ) -> dict[str, Any]:
@@ -108,6 +112,8 @@ def search_papers(
         return {"status": "invalid", "error": "output must be compact or full"}
     if scope is not None and scope not in VALID_SEARCH_SCOPES:
         return {"status": "invalid", "error": f"unsupported scope: {scope}; available: {', '.join(VALID_SEARCH_SCOPES)}"}
+    if preprint_policy not in VALID_PREPRINT_POLICIES:
+        return {"status": "invalid", "error": f"preprint_policy must be one of: {', '.join(VALID_PREPRINT_POLICIES)}"}
     if author_role not in {"any", "first", "last", "corresponding"}:
         return {"status": "invalid", "error": "author_role must be any, first, last, or corresponding"}
     if author_match not in {"any", "all"}:
@@ -124,7 +130,7 @@ def search_papers(
     except ValueError as exc:
         return {"status": "invalid", "error": str(exc)}
     effective_scope = scope or settings.search.default_scope
-    effective_sort = sort if sort is not None else ("recent" if not clean_query else "relevance")
+    effective_sort = sort if sort is not None else ("balanced" if clean_query else "recent")
 
     raw_venues: list[str] = []
     if isinstance(venue, str):
@@ -136,11 +142,11 @@ def search_papers(
             for part in re.split(r",(?![^(]*\))", item)
             if part.strip()
         ]
+    catalog = load_venues(settings.tracking.venues_file)
     venue_names: list[str] = []
     venue_issns: list[str] = []
     all_have_issns = True
     if raw_venues:
-        catalog = load_venues(settings.tracking.venues_file)
         for item in raw_venues:
             if item.casefold() == "arxiv":
                 venue_names.append("arXiv")
@@ -171,6 +177,7 @@ def search_papers(
         venues=venue_names,
         venue_issns=venue_issns,
         include_preprints=include_preprints,
+        preprint_policy=preprint_policy,
         scope=effective_scope,
         sort=effective_sort,
     )
@@ -182,6 +189,7 @@ def search_papers(
             sort=effective_sort,
             result_limit=min(max(limit, 1), 100),
             filters=filters,
+            venue_catalog=catalog,
             **progress_kw,
         )
     except ValueError as exc:

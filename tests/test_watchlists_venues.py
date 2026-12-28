@@ -20,6 +20,7 @@ def test_watchlists_catalog_queries_and_venues_are_valid():
         assert wl.tracks_venues or wl.tracks_preprints or wl.query, slug
         for venue_name in wl.venues:
             assert venue_name.strip(), (slug, venue_name)
+            assert find_venue(venues, venue_name).issns
         if wl.query:
             assert wl.query.count("(") == wl.query.count(")"), f"unbalanced parens in {slug}"
             assert wl.query.count('"') % 2 == 0, f"unclosed quote in {slug}"
@@ -30,7 +31,8 @@ def test_watchlists_catalog_queries_and_venues_are_valid():
 
 def test_verified_venue_catalog_names_aliases_and_adhoc_issn():
     venues = load_venues(ROOT / "config/venues.yml")
-    assert len(venues) == 22
+    assert len(venues) == 32
+    assert len(resolve_venues(venues)) == 22
     assert venues["bioinformatics"].issns == ["1367-4803", "1367-4811"]
     assert find_venue(venues, "Nature Methods").slug == "nature-methods"
     assert find_venue(venues, "NAR").slug == "nucleic-acids-research"

@@ -25,10 +25,11 @@ MAIN_EPILOG = """\
   Usage:   rlib search [QUERY] [OPTIONS]   (QUERY optional if -a/--author is set)
   Filters: -s/--sources LIST   --scope SCOPE   --from-year/--to-year
            --from-date/--to-date   -v/--venue LIST   --no-preprints
+           --preprint-policy auto|unrestricted
            -a/--author NAME|ORCID|A... (repeatable)
            --author-role any|first|last|corresponding   --author-match any|all
   Scope:   title_abstract (default) | title_abstract_keywords | title | all | semantic
-  Ranking: --mode quick|deep   --sort relevance|recent|citations
+  Ranking: --mode quick|deep   --sort balanced|relevance|recent|citations
   Output:  -n/--limit 1..100 (default 10)   --output compact|full
            --abstract          -f/--format text|markdown|bibtex|json
   Examples:
@@ -185,9 +186,15 @@ class SearchScope(str, Enum):
 
 
 class SortOrder(str, Enum):
+    balanced = "balanced"
     relevance = "relevance"
     recent = "recent"
     citations = "citations"
+
+
+class PreprintPolicy(str, Enum):
+    auto = "auto"
+    unrestricted = "unrestricted"
 
 
 class AuthorRole(str, Enum):
@@ -407,8 +414,9 @@ def search(
     mode: Mode = typer.Option(Mode.quick, help="Candidate budget mode: quick (fast) or deep (broader recall)."),
     sort: SortOrder | None = typer.Option(
         None, "--sort",
-        help="Result ordering: relevance (default with query), recent (default for author-only), or citations.",
+        help="Result ordering: balanced (default with query), relevance (topic + source rank only), recent (default for author-only), or citations.",
     ),
+    explain: bool = typer.Option(False, "--explain", help="Show ranking signals, topic tier, source ranks and degradation notes in text output."),
     limit: int = typer.Option(10, "--limit", "-n", help="Max results to display (clamped to 1-100)."),
     from_year: int | None = typer.Option(None, help="Start publication year (inclusive)."),
     to_year: int | None = typer.Option(None, help="End publication year (inclusive)."),
@@ -431,6 +439,10 @@ def search(
         help="Filter by journal slug (see `rlib venues`), name, or ISSN (repeatable or comma-separated).",
     ),
     no_preprints: bool = typer.Option(False, "--no-preprints", help="Exclude preprints (skips arXiv and preprint records)."),
+    preprint_policy: PreprintPolicy = typer.Option(
+        PreprintPolicy.auto, "--preprint-policy",
+        help="Preprint handling for balanced sort: auto (default cap) or unrestricted (no ratio cap; overridden by --no-preprints).",
+    ),
     output: Output = typer.Option(Output.compact, help="Payload detail: compact (omits abstracts) or full."),
     abstract: bool = typer.Option(False, "--abstract", help="Print abstracts in text/markdown output (implies --output full)."),
     format: Format = typer.Option(Format.text, "--format", "-f", help="Output format: text, markdown, bibtex, or json."),
@@ -439,26 +451,21 @@ def search(
     authors = _split_authors(author)
     if not (query and query.strip()) and not authors:
         raise typer.BadParameter("provide a search QUERY or at least one --author / -a filter")
-    effective_output = Output.full if (abstract or format == Format.bibtex) else output
+    if explain and format != Format.text:
+        raise typer.BadParameter("--explain requires text output")
+    effective_output = Output.full if (abstract or explain or format == Format.bibtex) else output
+    params = dict(
+        query=query, sources=_split_csv(sources), scope=scope.value, mode=mode.value,
+        sort=sort.value if sort is not None else None, limit=limit,
+        from_year=from_year, to_year=to_year, from_date=from_date, to_date=to_date,
+        author=authors, author_role=author_role.value, author_match=author_match.value,
+        venue=_split_csv(venue), include_preprints=not no_preprints,
+        preprint_policy=preprint_policy.value,
+    )
     label = f"Searching for '{query}'..." if query else f"Searching papers by {', '.join(authors or [])}..."
     with TerminalProgress(label) as progress:
         data = api.search_papers(
-            query,
-            sources=_split_csv(sources),
-            scope=scope.value,
-            mode=mode.value,
-            sort=sort.value if sort is not None else None,
-            limit=limit,
-            from_year=from_year,
-            to_year=to_year,
-            from_date=from_date,
-            to_date=to_date,
-            author=authors,
-            author_role=author_role.value,
-            author_match=author_match.value,
-            venue=_split_csv(venue),
-            include_preprints=not no_preprints,
-            output=effective_output.value,
+            **params, output=effective_output.value,
             on_progress=progress.update if progress.enabled else None,
         )
     heading = f"Search: {query}" if query else f"Author: {', '.join(authors or [])}"
@@ -468,6 +475,52 @@ def search(
         heading=heading,
         show_abstract=abstract or output == Output.full,
     )
+    if format == Format.text:
+        from .interactive import show_search_guidance
+
+        show_search_guidance(data, params)
+        if explain and data.get("results"):
+            from .ranking import matched_title_terms
+
+            ordering = {
+                "balanced": "Topic tier first, then balanced score (T/C/J/F/R; relative ranking signal) with preprint policy.",
+                "recent": "Newest publication first, then topic relevance.",
+                "citations": "Highest citation count first, then topic relevance.",
+                "relevance": "Topic relevance (T) and multi-source reciprocal ranks (R). Citations, journal, age, and preprint cap are ignored.",
+            }
+            _echo(f"Sort ({data['sort']}): {ordering.get(data['sort'], data['sort'])}")
+            for note in data.get("ranking_notes") or []:
+                _echo(f"Note: {note}", fg=typer.colors.YELLOW)
+            for index, hit in enumerate(data["results"], 1):
+                terms = matched_title_terms(query or "", hit["paper"]["title"])
+                ranks = ", ".join(f"{key} #{rank}" for key, rank in hit["source_ranks"].items())
+                bd = hit.get("score_breakdown") or {}
+                parts = [
+                    f"Tier: {bd.get('topic_tier', '-')}",
+                    f"T={bd.get('topic_score', '-')}",
+                    f"R={bd.get('consensus_score', '-')}",
+                ]
+                if data["sort"] == "balanced" and "citation_score" in bd:
+                    c_desc = f"C={bd['citation_score']} ({bd.get('citation_basis', 'unknown')})"
+                    if bd.get("new_paper_shrunk"):
+                        c_desc += " [new-paper-protected]"
+                    j_desc = f"J={bd['journal_score']} ({bd.get('journal_basis', 'unknown')})"
+                    if bd.get("journal_preference_applied"):
+                        j_desc += " [+venue-pref]"
+                    f_desc = f"F={bd['freshness_score']}"
+                    parts.extend([c_desc, j_desc, f_desc])
+                if bd.get("reranked_by"):
+                    parts.append(f"reranked={bd['reranked_by']}")
+                if bd.get("semantic_source"):
+                    parts.append(f"semantic={bd['semantic_source']}")
+                if bd.get("metadata_insufficient"):
+                    parts.append("metadata_insufficient")
+                _echo(
+                    f"{index}. Title matches: {', '.join(terms) or 'none'} | "
+                    f"Source ranks: {ranks or 'unavailable'} | "
+                    f"Keyword: {hit['keyword_score']} | BM25: {hit['bm25_score']}"
+                )
+                _echo(f"   Signals: {' | '.join(parts)}", fg=typer.colors.BRIGHT_BLACK)
 
 
 @app.command(
@@ -709,7 +762,37 @@ def _run_watchlist(
     output: Output,
     abstract: bool,
     fmt: Format,
+    preview: bool,
 ) -> None:
+    if preview:
+        from .config import load_settings
+        from .tracking import preview_watchlist
+
+        if fmt not in (Format.json, Format.text):
+            raise typer.BadParameter("--preview supports text or json")
+        try:
+            plan = preview_watchlist(
+                load_settings(), name, venues=venues, scope=scope.value if scope else None,
+                days=days, from_date=from_date, to_date=to_date, limit=limit,
+            )
+        except ValueError as exc:
+            typer.echo(f"Invalid watchlist: {exc}", err=True)
+            raise typer.Exit(2) from exc
+        if fmt == Format.json:
+            typer.echo(json.dumps(plan, ensure_ascii=False))
+        else:
+            typer.echo(f"{plan['watchlist']} ({plan['config']})")
+            typer.echo(f"Window: {plan['window_start']}..{plan['window_end']} | Limit: {plan['limit']}")
+            typer.echo(f"Query ({plan['scope']}): {plan['query'] or '(none)'}")
+            if plan["venues"]:
+                typer.echo(f"Journals via OpenAlex with Crossref {plan['crossref_mode']}:")
+                for journal in plan["venues"].values():
+                    typer.echo(f"  {journal['name']} ({', '.join(journal['issns'])})")
+            if plan["preprint_sources"]:
+                typer.echo(f"Preprints: {', '.join(plan['preprint_sources'])}")
+                if plan["categories"]:
+                    typer.echo(f"Categories: {', '.join(plan['categories'])}")
+        return
     effective_output = Output.full if (abstract or fmt == Format.bibtex) else output
     with TerminalProgress(f"Running watchlist '{name}'...") as progress:
         data = api.track_watchlist(
@@ -755,12 +838,13 @@ def track_watchlist_cmd(
     from_date: str | None = typer.Option(None, help="Explicit window start date (YYYY-MM-DD)."),
     to_date: str | None = typer.Option(None, help="Explicit window end date (YYYY-MM-DD)."),
     limit: int | None = typer.Option(None, "--limit", "-n", help="Override max results (clamped to 1-100)."),
+    preview: bool = typer.Option(False, "--preview", help="Validate and preview a preset offline."),
     output: Output = typer.Option(Output.compact, help="Payload detail: compact or full."),
     abstract: bool = typer.Option(False, "--abstract", help="Print abstracts in text/markdown output (implies --output full)."),
     format: Format = typer.Option(Format.text, "--format", "-f", help="Output format: text, markdown, bibtex, or json."),
 ) -> None:
     """Run a configured watchlist preset (optionally overriding its journal list or scope)."""
-    _run_watchlist(name, _split_csv(venue), scope, days, from_date, to_date, limit, output, abstract, format)
+    _run_watchlist(name, _split_csv(venue), scope, days, from_date, to_date, limit, output, abstract, format, preview)
 
 
 @app.command(
@@ -795,6 +879,7 @@ def watch_cmd(
     to_date: str | None = typer.Option(None, help="Explicit window end date (YYYY-MM-DD)."),
     all_types: bool = typer.Option(False, "--all-types", help="Include editorials/corrections when watching custom journals."),
     limit: int | None = typer.Option(None, "--limit", "-n", help="Max results (clamped to 1-100; default: preset limit or 20)."),
+    preview: bool = typer.Option(False, "--preview", help="Validate and preview a preset offline."),
     output: Output = typer.Option(Output.compact, help="Payload detail: compact or full."),
     abstract: bool = typer.Option(False, "--abstract", help="Print abstracts in text/markdown output (implies --output full)."),
     format: Format = typer.Option(Format.text, "--format", "-f", help="Output format: text, markdown, bibtex, or json."),
@@ -802,8 +887,10 @@ def watch_cmd(
     """Watch custom journal names (-v/--venue) or run a watchlists.yml preset."""
     venue_list = _split_csv(venue)
     if name:
-        _run_watchlist(name, venue_list, scope, days, from_date, to_date, limit, output, abstract, format)
+        _run_watchlist(name, venue_list, scope, days, from_date, to_date, limit, output, abstract, format, preview)
         return
+    if preview:
+        raise typer.BadParameter("--preview requires a watchlist name")
     if not venue_list:
         raise typer.BadParameter("provide a watchlist NAME (see `rlib watchlists`) or custom journals via --venue / -v")
     effective_output = Output.full if (abstract or format == Format.bibtex) else output

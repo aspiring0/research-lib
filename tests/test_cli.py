@@ -443,3 +443,63 @@ def test_maintenance_commands():
         manage.assert_not_called()
         assert runner.invoke(cli.app, ["uninstall", "--purge"], input="y\n").exit_code == 0
         manage.assert_called_once_with(update=False, purge=True)
+
+
+@pytest.mark.parametrize("shown,unique,failed", [(0, 0, True), (2, 7, True), (100, 115, False), (1, 1, False)])
+def test_search_coverage_and_retry(shown, unique, failed):
+    import shlex
+
+    data = dict(returned=shown, unique_candidates=unique, results=[],
+                candidates_truncated=failed, display_truncated=unique > shown,
+                failures={"pubmed:q1": "timeout", "pubmed:q2": "timeout"} if failed else {})
+    with patch.object(cli.api, "search_papers", return_value=data) as called:
+        result = runner.invoke(cli.app, [
+            "search", "star formation", "-a", "A B", "--from-date", "2025-01-01",
+            "--mode", "deep", "--no-preprints", "-s", "pubmed,crossref", "-n", str(shown or 10),
+        ])
+        called.assert_called_once()
+    assert result.exit_code == 0, result.output
+    assert ("Candidate limit" in result.output) == failed
+    assert ("Display limit" in result.output) == (unique > shown)
+    assert ("Show more:" in result.output) == (shown < min(unique, 100))
+    assert ("Retry failed sources:" in result.output) == failed
+    if failed:
+        cmd = shlex.split(result.output.split("Retry failed sources: ")[1])
+        assert cmd[:7] == ["rlib", "search", "star formation", "-a", "A B", "-s", "pubmed"]
+        assert "--no-preprints" in cmd and "deep" in cmd and "2025-01-01" in cmd
+
+
+def test_explain_uses_only_matched_title_terms():
+    data = dict(sort="citations", results=[dict(
+        paper={"title": "Star formation", "abstract": None}, keyword_score=3,
+        bm25_score=0.4, source_ranks={"pubmed": 2},
+    )])
+    with patch.object(cli.api, "search_papers", return_value=data) as called:
+        result = runner.invoke(cli.app, ["search", "star dust NOT formation", "--sort", "citations", "--explain"])
+        called.assert_called_once()
+    assert result.exit_code == 0, result.output
+    assert "Title matches: star | Source ranks: pubmed #2" in result.output
+    assert "Highest citation count first" in result.output
+    assert "abstract" not in result.output.lower()
+
+
+def test_offline_watchlist_preview_user_override(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("RESEARCHLIB_CONFIG", raising=False)
+    monkeypatch.setenv("RESEARCHLIB_CONFIG_DIR", str(tmp_path))
+    path = tmp_path / "watchlists.yml"
+    path.write_text("watchlists:\n  mine: {name: Mine, venues: [Nature], query: stars, days: 3}\n")
+    with patch.object(facade, "_shared_http", side_effect=AssertionError):
+        result = runner.invoke(cli.app, ["watch", "mine", "--preview", "--to-date", "2026-01-04", "-f", "json"])
+        assert result.exit_code == 0, result.output
+        plan = json.loads(result.stdout)
+        assert plan["config"] == str(path) and plan["query"] == "stars"
+        assert plan["window_start"] == "2026-01-02" and plan["window_end"] == "2026-01-04"
+        assert plan["venues"]["nature"]["name"] == "Nature"
+        assert plan["journal_sources"] == ["openalex", "crossref"]
+        for field, hint in [("venues: [Natre]", "Nature"), ("venuse: []", "unknown fields"),
+                            ("venues: [1367-4812]", "valid ISSN"), ("preprint_sources: [typo]", "arxiv")]:
+            path.write_text("watchlists:\n  mine: {name: Mine, " + field + "}\n")
+            result = runner.invoke(cli.app, ["track", "watchlist", "mine", "--preview"])
+            assert result.exit_code == 2
+            assert "watchlists.yml" in result.output and hint in result.output, result.output

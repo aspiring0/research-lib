@@ -5,12 +5,14 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 DEFAULT_PROVIDERS = ("openalex", "europe_pmc", "pubmed", "crossref", "arxiv")
 DEFAULT_PREPRINT_SOURCES = ("arxiv", "biorxiv", "medrxiv")
 VALID_SEARCH_SCOPES = ("title_abstract", "title_abstract_keywords", "title", "all", "semantic")
 DEFAULT_SEARCH_SCOPE = "title_abstract"
+VALID_SORT_ORDERS = ("balanced", "relevance", "recent", "citations")
+VALID_PREPRINT_POLICIES = ("auto", "unrestricted")
 
 
 class HTTPSettings(BaseModel):
@@ -28,8 +30,94 @@ class HTTPSettings(BaseModel):
 
 class ProviderSettings(BaseModel):
     enabled: bool = True
-    per_page: int = 50
-    semantic_search: bool = False
+    per_page: int = 60
+    semantic_search: bool = True
+    rerank: bool = True
+    deep_semantic: bool = True
+    venue_metrics: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _sync_legacy_semantic_flag(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            updated = dict(data)
+            if "deep_semantic" not in updated and "semantic_search" in updated:
+                updated["deep_semantic"] = bool(updated["semantic_search"])
+            elif "semantic_search" not in updated and "deep_semantic" in updated:
+                updated["semantic_search"] = bool(updated["deep_semantic"])
+            return updated
+        return data
+
+    @field_validator("per_page")
+    @classmethod
+    def _positive_per_page(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("per_page must be >= 1")
+        return value
+
+
+class RankingSettings(BaseModel):
+    topic_weight: float = 0.45
+    citation_weight: float = 0.20
+    journal_weight: float = 0.15
+    freshness_weight: float = 0.15
+    consensus_weight: float = 0.05
+    coverage_weight: float = 0.40
+    bm25_weight: float = 0.30
+    proximity_weight: float = 0.20
+    semantic_weight: float = 0.10
+    title_bm25_weight: float = 3.0
+    abstract_bm25_weight: float = 1.0
+    freshness_half_life_years: float = 3.0
+    preprint_max_ratio: float = 0.10
+    journal_preference_weight: float = 0.20
+    citation_percentile_weight: float = 0.70
+    venue_metrics_top_k: int = 100
+    venue_metrics_timeout_seconds: float = 3.0
+
+    @model_validator(mode="after")
+    def _validate_weights(self) -> RankingSettings:
+        balanced_weights = (
+            self.topic_weight,
+            self.citation_weight,
+            self.journal_weight,
+            self.freshness_weight,
+            self.consensus_weight,
+        )
+        if any(w < 0 for w in balanced_weights):
+            raise ValueError("ranking weights must be non-negative")
+        if sum(balanced_weights) <= 0:
+            raise ValueError("balanced ranking weights must not all be zero")
+
+        topic_weights = (
+            self.coverage_weight,
+            self.bm25_weight,
+            self.proximity_weight,
+            self.semantic_weight,
+        )
+        if any(w < 0 for w in topic_weights):
+            raise ValueError("topic sub-weights must be non-negative")
+        if sum(topic_weights) <= 0:
+            raise ValueError("topic sub-weights must not all be zero")
+
+        if self.title_bm25_weight < 0 or self.abstract_bm25_weight < 0:
+            raise ValueError("BM25 field weights must be non-negative")
+        if self.title_bm25_weight + self.abstract_bm25_weight <= 0:
+            raise ValueError("BM25 field weights must not all be zero")
+
+        if self.freshness_half_life_years <= 0:
+            raise ValueError("freshness_half_life_years must be positive")
+        if not (0.0 <= self.preprint_max_ratio <= 1.0):
+            raise ValueError("preprint_max_ratio must be between 0.0 and 1.0")
+        if not (0.0 <= self.journal_preference_weight <= 1.0):
+            raise ValueError("journal_preference_weight must be between 0.0 and 1.0")
+        if not (0.0 <= self.citation_percentile_weight <= 1.0):
+            raise ValueError("citation_percentile_weight must be between 0.0 and 1.0")
+        if self.venue_metrics_top_k < 1:
+            raise ValueError("venue_metrics_top_k must be >= 1")
+        if self.venue_metrics_timeout_seconds <= 0:
+            raise ValueError("venue_metrics_timeout_seconds must be positive")
+        return self
 
 
 class SearchSettings(BaseModel):
@@ -38,6 +126,7 @@ class SearchSettings(BaseModel):
     max_pages_per_query: int = 5
     default_limit: int = 10
     default_scope: str = DEFAULT_SEARCH_SCOPE
+    ranking: RankingSettings = Field(default_factory=RankingSettings)
 
 
 class TrackingSettings(BaseModel):

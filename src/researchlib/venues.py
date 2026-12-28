@@ -39,8 +39,18 @@ class Venue(BaseModel):
     issn_online: str | None = None
     extra_issns: list[str] = Field(default_factory=list)
     enabled: bool = True
+    preference: float | None = None
     fetch: VenueFetch = Field(default_factory=VenueFetch)
     verified_by: str | None = None
+
+    @field_validator("preference")
+    @classmethod
+    def valid_preference(cls, value: float | None) -> float | None:
+        if value is None:
+            return None
+        if not (0.0 <= value <= 1.0):
+            raise ValueError("venue preference must be between 0.0 and 1.0")
+        return float(value)
 
     @field_validator("issn_print", "issn_online")
     @classmethod

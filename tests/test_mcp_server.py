@@ -29,6 +29,10 @@ def test_mcp_tools_list_and_structured_call():
             listing = await client.list_tools()
             names = {tool.name for tool in listing.tools}
             assert names == EXPECTED_TOOLS
+            search_tool = next(t for t in listing.tools if t.name == "search_papers")
+            props = search_tool.input_schema.get("properties", {})
+            assert "preprint_policy" in props
+            assert "sort" in props
             cfg = await client.call_tool("list_config", {"section": "all"})
             assert "venues" in cfg.structured_content
             assert "watchlists" in cfg.structured_content
@@ -85,7 +89,7 @@ def test_console_entrypoint_stdio_all_seven_tools_without_external_apis():
                 "search_papers": {"query": "protein", "sources": ["invalid-source"]},
                 "get_papers": {"identifiers": ["invalid identifier"]},
                 "get_related_papers": {"identifier": "invalid ID"},
-                "track_venues": {"venues": ["invalid-venue"]},
+                "track_venues": {"from_date": "invalid-date"},
                 "track_preprints": {"sources": ["invalid-source"]},
                 "track_watchlist": {"name": "invalid-watchlist"},
                 "list_config": {},
@@ -98,4 +102,11 @@ def test_console_entrypoint_stdio_all_seven_tools_without_external_apis():
                 assert response.structured_content, name
                 if name == "get_related_papers":
                     assert response.structured_content["status"] == "invalid"
+            # Also verify new preprint_policy and sort='balanced' parameters via stdio MCP
+            bad_pp = await client.call_tool(
+                "search_papers",
+                {"query": "protein", "sort": "balanced", "preprint_policy": "unrestricted", "sources": ["invalid-source"]},
+            )
+            assert not bad_pp.is_error
+            assert bad_pp.structured_content["status"] == "invalid"
     asyncio.run(run())

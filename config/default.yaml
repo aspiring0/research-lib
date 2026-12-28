@@ -8,17 +8,35 @@ http:
   memory_cache_ttl_seconds: 300
   request_budget_per_source: 100
 providers:
-  openalex: {enabled: true, per_page: 50, semantic_search: false}
-  europe_pmc: {enabled: true, per_page: 50}
-  pubmed: {enabled: true, per_page: 50}
-  crossref: {enabled: true, per_page: 50}
-  arxiv: {enabled: true, per_page: 50}
+  openalex: {enabled: true, per_page: 60, rerank: true, deep_semantic: true, venue_metrics: true}
+  europe_pmc: {enabled: true, per_page: 60}
+  pubmed: {enabled: true, per_page: 60}
+  crossref: {enabled: true, per_page: 60}
+  arxiv: {enabled: true, per_page: 60}
 search:
   quick_candidate_limit: 300
   deep_candidate_limit: 1500
   max_pages_per_query: 5
   default_limit: 10
   default_scope: title_abstract
+  ranking:
+    topic_weight: 0.45
+    citation_weight: 0.20
+    journal_weight: 0.15
+    freshness_weight: 0.15
+    consensus_weight: 0.05
+    coverage_weight: 0.40
+    bm25_weight: 0.30
+    proximity_weight: 0.20
+    semantic_weight: 0.10
+    title_bm25_weight: 3.0
+    abstract_bm25_weight: 1.0
+    freshness_half_life_years: 3.0
+    preprint_max_ratio: 0.10
+    journal_preference_weight: 0.20
+    citation_percentile_weight: 0.70
+    venue_metrics_top_k: 100
+    venue_metrics_timeout_seconds: 3.0
 tracking:
   watchlists_file: config/watchlists.yml
   venues_file: config/venues.yml

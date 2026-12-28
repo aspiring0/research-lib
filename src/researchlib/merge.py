@@ -157,19 +157,57 @@ def _author_richness(authors) -> tuple[int, int]:
 
 
 def _merge_into(current: PaperRecord, incoming: PaperRecord) -> None:
+    current_is_preprint = current.publication_status == "preprint" or current.document_type == "preprint"
+    incoming_is_preprint = incoming.publication_status == "preprint" or incoming.document_type == "preprint"
+    incoming_is_published = incoming.publication_status == "published" and not incoming_is_preprint
+    current_is_published = current.publication_status == "published" and not current_is_preprint
+
     # Promote a preprint record when merged with its published journal version.
-    if current.publication_status == "preprint" and incoming.publication_status == "published":
+    # Prefer the formal version's DOI, date, journal, and corresponding impact metrics
+    # without mixing preprint and published citation percentiles.
+    if current_is_preprint and incoming_is_published:
         current.publication_status = "published"
         current.field_sources["publication_status"] = incoming.source
         if incoming.journal and incoming.journal.casefold() not in {"arxiv", "biorxiv", "medrxiv"}:
             current.journal = incoming.journal
             current.field_sources["journal"] = incoming.source
+        if incoming.journal_openalex_id:
+            current.journal_openalex_id = incoming.journal_openalex_id
+            current.field_sources["journal_openalex_id"] = incoming.source
+        else:
+            current.journal_openalex_id = None
+        if incoming.journal_issns:
+            current.journal_issns = list(dict.fromkeys(incoming.journal_issns))
+            current.field_sources["journal_issns"] = incoming.source
+        else:
+            current.journal_issns = []
         if incoming.doi and not _is_arxiv_doi(incoming.doi):
             current.doi = incoming.doi
             current.field_sources["doi"] = incoming.source
+        if incoming.published_date:
+            current.published_date = incoming.published_date
+            current.field_sources["published_date"] = incoming.source
+        if incoming.year is not None:
+            current.year = incoming.year
+            current.field_sources["year"] = incoming.source
         if incoming.document_type and incoming.document_type != "preprint":
             current.document_type = incoming.document_type
             current.field_sources["document_type"] = incoming.source
+        # Prefer published version's citation count when present (keep existing if published
+        # source like Crossref omits citation_count), and never splice preprint's normalized
+        # citation percentile onto the published version.
+        if incoming.citation_count is not None:
+            current.citation_count = incoming.citation_count
+            current.field_sources["citation_count"] = incoming.source
+        current.citation_normalized_percentile = incoming.citation_normalized_percentile
+        current.citation_percentile_source = incoming.citation_percentile_source
+        if incoming.citation_normalized_percentile is not None:
+            current.field_sources["citation_normalized_percentile"] = incoming.citation_percentile_source or incoming.source
+        else:
+            current.field_sources.pop("citation_normalized_percentile", None)
+        current.journal_2yr_mean_citedness = incoming.journal_2yr_mean_citedness
+        current_is_preprint = False
+        current_is_published = True
 
     # Prefer publisher DOI over synthetic arXiv DataCite DOI when both exist.
     if _is_arxiv_doi(current.doi) and incoming.doi and not _is_arxiv_doi(incoming.doi):
@@ -202,15 +240,51 @@ def _merge_into(current: PaperRecord, incoming: PaperRecord) -> None:
         "arxiv_id", "openalex_id", "url", "oa_url", "publication_status",
         "preprint_version", "published_doi",
     ):
+        if current_is_published and incoming_is_preprint and name in {"year", "published_date", "journal", "document_type", "publication_status"}:
+            continue
         if getattr(current, name) is None and getattr(incoming, name) is not None:
             setattr(current, name, getattr(incoming, name))
             current.field_sources[name] = incoming.source
 
-    if incoming.citation_count is not None and (
-        current.citation_count is None or incoming.citation_count > current.citation_count
+    # Preserve journal identifiers (OpenAlex source ID and ISSNs) from compatible versions.
+    if not (current_is_published and incoming_is_preprint):
+        if current.journal_openalex_id is None and incoming.journal_openalex_id is not None:
+            current.journal_openalex_id = incoming.journal_openalex_id
+            current.field_sources["journal_openalex_id"] = incoming.source
+        if incoming.journal_issns:
+            merged_issns = list(dict.fromkeys([*current.journal_issns, *incoming.journal_issns]))
+            if merged_issns != current.journal_issns:
+                current.journal_issns = merged_issns
+                current.field_sources.setdefault("journal_issns", incoming.source)
+        if current.journal_2yr_mean_citedness is None and incoming.journal_2yr_mean_citedness is not None:
+            current.journal_2yr_mean_citedness = incoming.journal_2yr_mean_citedness
+
+    # Citation counts: never sum; keep max across same version. Do not splice preprint
+    # citation metrics into an already-published record.
+    if not (current_is_published and incoming_is_preprint):
+        if incoming.citation_count is not None and (
+            current.citation_count is None or incoming.citation_count > current.citation_count
+        ):
+            current.citation_count = incoming.citation_count
+            current.field_sources["citation_count"] = incoming.source
+        if current.citation_normalized_percentile is None and incoming.citation_normalized_percentile is not None:
+            current.citation_normalized_percentile = incoming.citation_normalized_percentile
+            current.citation_percentile_source = incoming.citation_percentile_source or incoming.source
+            current.field_sources["citation_normalized_percentile"] = current.citation_percentile_source
+
+    # Preserve rerank and semantic evidence regardless of which provider arrived first.
+    if incoming.rerank_score is not None and (
+        current.rerank_score is None or incoming.rerank_score > current.rerank_score
     ):
-        current.citation_count = incoming.citation_count
-        current.field_sources["citation_count"] = incoming.source
+        current.rerank_score = incoming.rerank_score
+        current.reranked_by = incoming.reranked_by or incoming.source
+        current.field_sources["rerank_score"] = current.reranked_by
+    if incoming.semantic_score is not None and (
+        current.semantic_score is None or incoming.semantic_score > current.semantic_score
+    ):
+        current.semantic_score = incoming.semantic_score
+        current.semantic_source = incoming.semantic_source or incoming.source
+        current.field_sources["semantic_score"] = current.semantic_source
 
     if _author_richness(incoming.authors) > _author_richness(current.authors):
         current.authors = incoming.authors

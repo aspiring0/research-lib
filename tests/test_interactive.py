@@ -450,3 +450,19 @@ def test_questionary_prompter_choice_conversion(monkeypatch):
     assert isinstance(captured["default"], questionary.Choice)
     assert captured["default"].value == "b"
     assert captured["style"] is None
+
+
+def test_empty_search_shows_retry_without_running_it(monkeypatch, capsys):
+    calls = []
+
+    def search(*args, **kwargs):
+        calls.append(args)
+        return {"returned": 0, "results": [], "status": "error", "sources": ["pubmed"],
+                "failures": {"pubmed:q1": "timeout"}, "candidates_truncated": True}
+
+    monkeypatch.setattr(facade, "search_papers", search)
+    InteractiveSession(prompter=ScriptedPrompter(["search", "stars", "", "now", None])).run()
+    output = capsys.readouterr().out
+    assert len(calls) == 1
+    assert "Retry failed sources: rlib search stars -s pubmed" in output
+    assert "Candidate limit" in output and "Show more:" not in output

@@ -1,8 +1,14 @@
 # Status
 
-- DevRail is active (`.githooks/pre-commit`, `scripts/check`). Run `./scripts/check --strict` with test dependencies installed.
-- Website installer (`https://senmao.org/rlib.py`) is published and verified identical to `scripts/install.py`.
-- Local environment lacks `pytest` and runtime/test dependencies; `./scripts/check` currently reports `PARTIAL` (skips `pytest`).
-- Real MCP SDK integration, live provider APIs, and an end-to-end online install (`rlib` / `rlib-mcp` / `rlib update` / `rlib uninstall`) remain unverified.
-- Working tree has staged DevRail, installer, config, and docs changes pending commit.
-- All four usability proposals in [docs/ROADMAP.md](ROADMAP.md) remain unimplemented.
+- Default balanced topic ranking (`sort="balanced"`), query-aware Boolean AST relevance,
+  `preprint_policy="auto"|"unrestricted"`, OpenAlex quick rerank / deep semantic+recent /
+  batched `/sources` metrics, PubMed multi-type preprint detection, `per_page=60`, and
+  double-checked HTTP cache locking are implemented.
+- All four [roadmap items](ROADMAP.md) remain intact. The 8 bundled presets resolve offline.
+- Python 3.12 (`/tmp/rlib-check/bin/python`) with test extras and MCP 2.4.1 passed 155 tests
+  (including 32-case offline ranking eval, 5-source perf benchmark, and real MCP SDK + stdio
+  `rlib-mcp` calling all 7 tools) and `./scripts/check --strict`.
+- One small anonymous live OpenAlex smoke search (`star formation`, `n=3`, `--explain`)
+  verified `meta.reranked=true`, `citation_normalized_percentile`, and batched `/sources`
+  `2yr_mean_citedness` end-to-end. Other live providers remain unverified this round.
+- Local changes have not been committed, pushed, or published.

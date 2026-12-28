@@ -7,6 +7,7 @@ from typing import Any
 from ..http import HTTPClient
 from ..models import Author, DiscoveryPage, PaperRecord, SearchFilters
 from ..query import pubmed_query
+from ..venues import normalize_issn
 from .base import Provider
 from .utils import normalize_doi, normalize_pmcid, normalize_pmid, parse_author_spec, provenance, year_from
 
@@ -31,7 +32,7 @@ class PubMedProvider(Provider):
     name = "pubmed"
     base = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 
-    def __init__(self, http: HTTPClient, per_page: int = 50):
+    def __init__(self, http: HTTPClient, per_page: int = 60):
         self.http, self.per_page = http, min(per_page, 200)
 
     def _common(self) -> dict[str, str]:
@@ -176,6 +177,11 @@ class PubMedProvider(Provider):
                 if name:
                     author_values.append(Author(name=name, orcid=self._text(orcid_node)))
             journal = self._text(node.find("Journal/Title"))
+            journal_issns = list(dict.fromkeys(
+                norm
+                for el in node.findall("Journal/ISSN")
+                if (norm := normalize_issn(self._text(el))) is not None
+            ))
             date_node = node.find("Journal/JournalIssue/PubDate")
             year = year_from(
                 (self._text(date_node.find("Year")) if date_node is not None else None)
@@ -188,7 +194,17 @@ class PubMedProvider(Provider):
                 published_date += f"-{month_num:02d}"
                 if day and day.isdigit():
                     published_date += f"-{int(day):02d}"
-            pub_types = [self._text(p) for p in node.findall("PublicationTypeList/PublicationType")]
+            pub_types = [pt for p in node.findall("PublicationTypeList/PublicationType") if (pt := self._text(p))]
+            is_preprint = any("preprint" in pt.casefold() for pt in pub_types)
+            if is_preprint:
+                pub_status: str | None = "preprint"
+                doc_type: str | None = "preprint"
+            elif pub_types or (journal and published_date):
+                pub_status = "published"
+                doc_type = pub_types[0] if pub_types else None
+            else:
+                pub_status = None
+                doc_type = None
             abstract = "\n".join(abstract_parts) or None
             records.append(PaperRecord(
                 title=self._text(node.find("ArticleTitle")) or "[untitled]",
@@ -196,14 +212,15 @@ class PubMedProvider(Provider):
                 year=year,
                 published_date=published_date,
                 journal=journal,
-                document_type=next((x for x in pub_types if x), None),
+                journal_issns=journal_issns,
+                document_type=doc_type,
                 doi=normalize_doi(identifiers.get("doi")),
                 pmid=pmid,
                 pmcid=normalize_pmcid(identifiers.get("pmc")),
                 abstract=abstract,
                 abstract_source=self.name if abstract else None,
                 url=f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" if pmid else None,
-                publication_status="published",
+                publication_status=pub_status,
                 source=self.name,
                 source_rank=offset + index,
                 field_sources=provenance(

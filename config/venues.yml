@@ -155,3 +155,57 @@ venues:
     enabled: true
     fetch: {rows: 50, max_pages: 2}
     verified_by: Crossref journals API
+
+  # Resolve explicit watchlist selections offline without expanding default tracking.
+  cell-host-microbe:
+    name: Cell Host & Microbe
+    issn_print: 1931-3128
+    issn_online: 1934-6069
+    enabled: false
+    verified_by: https://www.ncbi.nlm.nih.gov/nlmcatalog/101302316
+  journal-of-chemical-information-and-modeling:
+    name: Journal of Chemical Information and Modeling
+    issn_print: 1549-9596
+    issn_online: 1549-960X
+    enabled: false
+    verified_by: https://www.ncbi.nlm.nih.gov/nlmcatalog/101230060
+  computational-and-structural-biotechnology-journal:
+    name: Computational and Structural Biotechnology Journal
+    issn_online: 2001-0370
+    enabled: false
+    verified_by: https://publishers.issn.org/resource/ISSN/2001-0370
+  peerj:
+    name: PeerJ
+    issn_online: 2167-8359
+    enabled: false
+    verified_by: https://portal.issn.org/custom-search/print/2167-8359/public
+  scientific-reports:
+    name: Scientific Reports
+    issn_online: 2045-2322
+    enabled: false
+    verified_by: https://portal.issn.org/custom-search/print/2045-2322/public
+  antibiotics:
+    name: Antibiotics
+    issn_online: 2079-6382
+    enabled: false
+    verified_by: https://portal.issn.org/custom-search/print/2079-6382/public
+  microbiome:
+    name: Microbiome
+    issn_online: 2049-2618
+    enabled: false
+    verified_by: https://www.ncbi.nlm.nih.gov/nlmcatalog?term=%22Microbiome%22%5BTitle+Abbreviation%5D
+  msystems:
+    name: mSystems
+    issn_online: 2379-5077
+    enabled: false
+    verified_by: https://www.ncbi.nlm.nih.gov/nlmcatalog?term=%22mSystems%22%5BTitle+Abbreviation%5D
+  bioinformatics-advances:
+    name: Bioinformatics Advances
+    issn_online: 2635-0041
+    enabled: false
+    verified_by: https://www.ncbi.nlm.nih.gov/nlmcatalog/489602
+  bmc-bioinformatics:
+    name: BMC Bioinformatics
+    issn_online: 1471-2105
+    enabled: false
+    verified_by: https://www.ncbi.nlm.nih.gov/nlmcatalog?term=1471-2105%5BISSN%5D

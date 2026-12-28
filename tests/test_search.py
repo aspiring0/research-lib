@@ -292,3 +292,36 @@ def test_author_only_orcid_openalex_id_and_role_filtering(monkeypatch, http_sett
         assert [r["title"] for r in res_co["results"]] == ["Microprotein atlas"]
     finally:
         http.close()
+
+
+def test_provider_completion_order_does_not_change_payloads(monkeypatch):
+    from researchlib import service
+    from researchlib.app import _search_payload
+
+    registry = ProviderRegistry()
+    for name in ("a", "b"):
+        registry.register(FakeProvider(name, [
+            PaperRecord(title="Protein model", doi="10.1/x", journal=name, source=name)
+        ]))
+    search = SearchService(registry, Settings())
+
+    def payloads(reverse):
+        monkeypatch.setattr(service, "as_completed", lambda futures: sorted(
+            futures, key=futures.get, reverse=reverse))
+        result = search.search("protein")
+        result.generated_at = timestamp
+        return [_search_payload(result, mode) for mode in ("compact", "full")]
+
+    timestamp = registry.enabled()[0].records[0].retrieved_at
+    assert payloads(False) == payloads(True)
+
+
+def test_equal_score_title_and_date_use_identifier_as_tiebreaker():
+    registry = ProviderRegistry()
+    for name, pmid in (("a", "2"), ("b", "1")):
+        registry.register(FakeProvider(name, [
+            PaperRecord(title="Same", pmid=pmid, source=name, year=2025, citation_count=1)
+        ]))
+    for order in ("relevance", "recent", "citations"):
+        result = SearchService(registry, Settings()).search("same", sort=order)
+        assert [hit.paper.pmid for hit in result.results] == ["1", "2"]
