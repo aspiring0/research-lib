@@ -546,6 +546,20 @@ def test_setup_command_saves_env_atomically_and_never_prints_secrets(tmp_path, m
     assert "CUSTOM_VAR=keep_me" in env_file.read_text(encoding="utf-8")
 
 
+def test_terminal_columns_handles_windows_py311_value_error(monkeypatch):
+    import io
+    import os
+
+    from researchlib.progress import _terminal_columns
+
+    def raise_value_error(_fd):
+        raise ValueError("bad file descriptor")
+
+    monkeypatch.setattr(os, "get_terminal_size", raise_value_error)
+    monkeypatch.setenv("COLUMNS", "96")
+    assert _terminal_columns(io.StringIO()) == 96
+
+
 def test_doctor_prints_missing_key_guidance(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RESEARCHLIB_CONFIG_DIR", str(tmp_path))

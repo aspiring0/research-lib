@@ -68,7 +68,7 @@ def _terminal_columns(stream: TextIO) -> int:
             cols = os.get_terminal_size(fd).columns
             if cols > 0:
                 return cols
-        except OSError:
+        except (OSError, ValueError):
             continue
     env_cols = os.getenv("COLUMNS", "").strip()
     if env_cols.isdigit() and int(env_cols) > 0:
