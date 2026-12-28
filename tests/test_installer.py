@@ -35,9 +35,9 @@ def _non_root_ctx():
 class InstallerTests(unittest.TestCase):
     def setUp(self):
         self.installer = _load_installer()
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.home = Path(tmp.name)
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: maintenance._rmtree(tmp) if tmp.exists() else None)
+        self.home = tmp.resolve()
         if os.name == "nt":
             self.root = self.home / "AppData/Local/researchlib"
             self.bin = self.root / "bin"

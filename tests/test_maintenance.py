@@ -13,9 +13,9 @@ from researchlib import maintenance
 
 class MaintenanceTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.home = Path(tmp.name)
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: maintenance._rmtree(tmp) if tmp.exists() else None)
+        self.home = tmp.resolve()
         self.is_windows = os.name == "nt"
         if self.is_windows:
             local_app_data = self.home / "AppData/Local"

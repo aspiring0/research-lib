@@ -18,7 +18,7 @@ class InstalledDefaults(unittest.TestCase):
         manifest = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
         files = manifest["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
         with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
+            base = Path(tmp).resolve()
             for source, target in files.items():
                 dest = base / target
                 dest.parent.mkdir(parents=True, exist_ok=True)

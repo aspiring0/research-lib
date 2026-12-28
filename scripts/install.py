@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -140,13 +141,30 @@ def _find_python311():
     return None, None
 
 
+def _rmtree(path):
+    if not path.exists():
+        return
+
+    def _on_error(func, target, _exc):
+        try:
+            os.chmod(target, stat.S_IWRITE)
+            func(target)
+        except OSError:
+            pass
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_on_error)
+    else:
+        shutil.rmtree(path, onerror=_on_error)
+
+
 def _clean_venv_files(release):
     """Remove partial virtualenv files in release while preserving src/."""
     for entry in release.iterdir():
         if entry.name == "src":
             continue
         if entry.is_dir() and not entry.is_symlink():
-            shutil.rmtree(entry, ignore_errors=True)
+            _rmtree(entry)
         else:
             entry.unlink(missing_ok=True)
 
@@ -329,7 +347,7 @@ def _install_windows():
     except BaseException:
         for shim in created:
             shim.unlink(missing_ok=True)
-        shutil.rmtree(release, ignore_errors=True)
+        _rmtree(release)
         raise
 
     print(f"Installed {shims['rlib']} and {shims['rlib-mcp']}")
@@ -378,7 +396,7 @@ def _install_posix():
     except BaseException:
         for link in created:
             link.unlink(missing_ok=True)
-        shutil.rmtree(release, ignore_errors=True)
+        _rmtree(release)
         raise
 
     print(f"Installed {BIN / 'rlib'} and {BIN / 'rlib-mcp'}")

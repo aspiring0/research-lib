@@ -3,12 +3,24 @@
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 
 
 def _is_windows() -> bool:
     return os.name == "nt"
+
+
+def _rmtree(path: Path) -> None:
+    def _on_error(func, target, _exc):
+        os.chmod(target, stat.S_IWRITE)
+        func(target)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_on_error)
+    else:
+        shutil.rmtree(path, onerror=_on_error)
 
 
 def _check_release(release: Path) -> None:
@@ -66,17 +78,17 @@ def _manage_windows(*, update: bool, purge: bool) -> None:
     for path in previous:
         _check_release(path)
     for path in previous:
-        shutil.rmtree(path)
+        _rmtree(path)
     for shim in shims:
         shim.unlink()
     if bin_dir.is_dir() and not any(bin_dir.iterdir()):
         bin_dir.rmdir()
     current_file.unlink()
-    shutil.rmtree(active)
+    _rmtree(active)
     if not any(root.iterdir()):
         root.rmdir()
     if purge and config.exists():
-        shutil.rmtree(config)
+        _rmtree(config)
 
 
 def manage(*, update: bool = False, purge: bool = False) -> None:
@@ -110,12 +122,12 @@ def manage(*, update: bool = False, purge: bool = False) -> None:
     for path in previous:
         _check_release(path)
     for path in previous:
-        shutil.rmtree(path)
+        _rmtree(path)
     for link in links:
         link.unlink()
     current.unlink()
-    shutil.rmtree(active)
+    _rmtree(active)
     if not any(root.iterdir()):
         root.rmdir()
     if purge and config.exists():
-        shutil.rmtree(config)
+        _rmtree(config)
