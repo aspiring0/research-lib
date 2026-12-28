@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import textwrap
 from enum import Enum
@@ -12,6 +13,7 @@ from typing import Any
 
 import typer
 
+from . import __version__, maintenance
 from . import app as api
 from .formatting import format_bibtex, format_markdown
 from .progress import TerminalProgress
@@ -118,8 +120,14 @@ def _is_interactive_tty() -> bool:
 
 
 @app.callback(invoke_without_command=True)
-def main_callback(ctx: typer.Context) -> None:
+def main_callback(
+    ctx: typer.Context,
+    version: bool = typer.Option(False, "--version", is_eager=True, help="Show the installed version."),
+) -> None:
     """Launch interactive mode when run with no subcommand in a TTY; otherwise show help."""
+    if version:
+        typer.echo(f"ResearchLib {__version__}")
+        raise typer.Exit()
     if ctx.invoked_subcommand is not None:
         return
     if _is_interactive_tty():
@@ -128,6 +136,31 @@ def main_callback(ctx: typer.Context) -> None:
         run_interactive()
         return
     typer.echo(ctx.get_help())
+
+
+def _manage(*, update: bool = False, purge: bool = False) -> None:
+    try:
+        maintenance.manage(update=update, purge=purge)
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        typer.echo(f"ResearchLib maintenance failed: {exc}", err=True)
+        raise typer.Exit(1) from exc
+
+
+@app.command("update")
+def update_cmd() -> None:
+    """Install the latest GitHub main release using the website installer."""
+    _manage(update=True)
+
+
+@app.command("uninstall")
+def uninstall_cmd(
+    purge: bool = typer.Option(False, "--purge", help="Also remove ~/.config/researchlib."),
+) -> None:
+    """Remove managed releases and both commands. Stop MCP clients first."""
+    if purge:
+        typer.confirm("Delete ~/.config/researchlib including keys and watchlists?", abort=True)
+    _manage(purge=purge)
+    typer.echo("ResearchLib removed.")
 
 
 @app.command("interactive")

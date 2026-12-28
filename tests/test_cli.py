@@ -429,3 +429,17 @@ def test_search_service_emits_provider_progress_events():
     assert any("Searching 1 source" in msg for msg in events)
     assert any("mock (1)" in msg for msg in events)
     assert any("Merging & ranking" in msg for msg in events)
+
+
+def test_maintenance_commands():
+    from researchlib import __version__
+
+    assert __version__ in runner.invoke(cli.app, ["--version"]).output
+    with patch.object(cli.maintenance, "manage") as manage:
+        assert runner.invoke(cli.app, ["update"]).exit_code == 0
+        manage.assert_called_once_with(update=True, purge=False)
+        manage.reset_mock()
+        assert runner.invoke(cli.app, ["uninstall", "--purge"], input="n\n").exit_code != 0
+        manage.assert_not_called()
+        assert runner.invoke(cli.app, ["uninstall", "--purge"], input="y\n").exit_code == 0
+        manage.assert_called_once_with(update=False, purge=True)

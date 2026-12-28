@@ -32,6 +32,17 @@ python -m pip install -e '.[test]'
 python -m pytest -q
 ```
 
+### Manage the website installation
+
+Install with `curl -fsSL https://senmao.org/rlib.py | python3 -`. Rerun it once if
+an older version lacks maintenance commands. Use `rlib --version` to check the package
+version and `rlib update` to run the latest website installer. Restart MCP clients after updating.
+
+Stop MCP clients before running `rlib uninstall`. It removes both command links and
+managed releases, keeping personal settings. `rlib uninstall --purge` also asks to delete
+`~/.config/researchlib`, including keys and watchlists. External config paths and
+project files are left alone. Manual pip installations use their own package manager.
+
 Optional environment variables (put in `./.env`, `~/.config/researchlib/.env`, or your MCP host config):
 
 ```dotenv
