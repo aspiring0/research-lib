@@ -40,7 +40,9 @@ Preserve these 7 orthogonal tools and argument behaviors unless an explicit requ
 
 ## Installation contract
 
-On macOS and Linux, Python 3.11+ with venv, pip and Git installs GitHub main into a fresh
+On macOS and Linux, the Python 3.8+-compatible installer runs without `sudo`, checks Git, and
+uses `uv` when available or discovers Python 3.11+ (falling back to `venv --without-pip` + PyPA
+`get-pip.py` or `virtualenv` when `ensurepip` is absent) to install GitHub main into a fresh
 user-owned release. The installer checks the CLI and imports the MCP server before switching
 the shared current link. Both commands must resolve to the same release. Existing unrelated
 commands abort installation. Failed builds leave the previous release active. Running clients

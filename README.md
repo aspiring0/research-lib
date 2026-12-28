@@ -23,7 +23,8 @@ For reproducible systematic reviews, independently verify source records, DOI li
 
 ## Installation
 
-On Linux or macOS, use Python **3.11+** with venv and pip support, Git and curl.
+On Linux or macOS, run without `sudo` (requires Git, curl, and either `uv` or Python **3.11+**).
+The installer automatically uses `uv` when available, discovers `python3.11+` if the default `python3` is older, and bootstraps `pip` via PyPA `get-pip.py` on Debian/Ubuntu systems without `python3-venv`.
 [Review the installer](scripts/install.py) and run the same command to install or update from GitHub main.
 
 ```sh

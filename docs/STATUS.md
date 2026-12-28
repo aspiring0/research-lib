@@ -11,4 +11,7 @@
 - One small anonymous live OpenAlex smoke search (`star formation`, `n=3`, `--explain`)
   verified `meta.reranked=true`, `citation_normalized_percentile`, and batched `/sources`
   `2yr_mean_citedness` end-to-end. Other live providers remain unverified this round.
+- Installer (`scripts/install.py`) now supports `uv`, Python 3.11+ auto-discovery,
+  Debian/Ubuntu `venv --without-pip` + PyPA `get-pip.py` fallback, and sudo-root guard;
+  sync `senmao_org/public/rlib.py` before publishing.
 - Local changes have not been committed, pushed, or published.
