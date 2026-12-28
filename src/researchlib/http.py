@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import random
 import re
 import threading
@@ -19,6 +20,21 @@ from .config import HTTPSettings
 _SECRET_PARAM_RE = re.compile(r"(?i)([?&](?:api_key|mailto|email)=)[^&\s'\"]+")
 _URL_RE = re.compile(r"https?://[^\s'\"]+")
 
+_SOURCE_KEY_HINTS: dict[str, tuple[str, str]] = {
+    "openalex": (
+        "OPENALEX_API_KEY",
+        "Run 'rlib setup' to configure a free OPENALEX_API_KEY.",
+    ),
+    "pubmed": (
+        "NCBI_API_KEY",
+        "Run 'rlib setup' to configure a free NCBI_API_KEY.",
+    ),
+    "crossref": (
+        "CONTACT_EMAIL",
+        "Run 'rlib setup' to set CONTACT_EMAIL for Crossref's polite pool.",
+    ),
+}
+
 
 def sanitize_error_message(message: str, *, max_len: int = 240) -> str:
     """Redact credentials, emails, and full query-bearing URLs from error strings."""
@@ -26,6 +42,34 @@ def sanitize_error_message(message: str, *, max_len: int = 240) -> str:
     # Strip query strings from any URL in error messages so tokens/emails never leak.
     cleaned = _URL_RE.sub(lambda m: m.group(0).split("?", 1)[0], cleaned)
     return cleaned[:max_len]
+
+
+def _upstream_reason(response: httpx.Response) -> str | None:
+    """Extract a concise, safe reason string from a rate-limit or overload response."""
+    try:
+        data = response.json()
+    except Exception:
+        data = None
+    if isinstance(data, dict):
+        for field in ("message", "error", "detail"):
+            val = data.get(field)
+            if isinstance(val, str) and val.strip():
+                return " ".join(val.strip().split())[:140]
+    try:
+        text = " ".join(response.text.strip().split())
+    except Exception:
+        return None
+    if text and not text.startswith("<"):
+        return text[:100]
+    return None
+
+
+def _api_key_tip(source: str) -> str:
+    spec = _SOURCE_KEY_HINTS.get(source)
+    if not spec:
+        return ""
+    env_var, tip = spec
+    return f" {tip}" if not os.getenv(env_var) else ""
 
 
 class RequestBudgetExceeded(RuntimeError):
@@ -154,7 +198,8 @@ class HTTPClient:
         state = self._states[source]
         now = self.monotonic()
         if state.cooldown_until > now:
-            raise SourceCoolingDown(f"{source} cooling down for {state.cooldown_until - now:.1f}s")
+            tip = _api_key_tip(source)
+            raise SourceCoolingDown(f"{source} cooling down for {state.cooldown_until - now:.1f}s.{tip}".rstrip())
         if state.cooldown_until:
             state.cooldown_until = 0
             state.consecutive_429 = 0
@@ -181,16 +226,36 @@ class HTTPClient:
                 state.consecutive_429 = 0
                 return response
             state.consecutive_429 = state.consecutive_429 + 1 if response.status_code == 429 else 0
-            wait = self._retry_after(response.headers.get("Retry-After"))
-            if wait is not None:
-                wait = min(wait, self.settings.max_backoff_seconds)
+            raw_retry_after = self._retry_after(response.headers.get("Retry-After"))
+            if (
+                response.status_code in {429, 503}
+                and raw_retry_after is not None
+                and raw_retry_after > self.settings.max_retry_wait_seconds
+            ):
+                cooldown = min(max(raw_retry_after, self.settings.max_retry_wait_seconds), self.settings.cooldown_seconds)
+                state.cooldown_until = self.monotonic() + cooldown
+                reason = _upstream_reason(response)
+                detail = f" ({reason})" if reason else ""
+                tip = _api_key_tip(source)
+                raise SourceCoolingDown(
+                    f"{source} HTTP {response.status_code} requested {raw_retry_after:.0f}s wait; "
+                    f"cooling down {cooldown:.0f}s{detail}.{tip}".rstrip()
+                )
+            wait = min(raw_retry_after, self.settings.max_backoff_seconds) if raw_retry_after is not None else None
             if wait is None:
                 base = min(self.settings.max_backoff_seconds, self.settings.backoff_seconds * 2**attempt)
                 wait = min(self.settings.max_backoff_seconds, base + self.jitter(0, min(1, base / 4)))
+                if response.status_code == 429 and min_interval > 0:
+                    wait = max(wait, min_interval)
             if response.status_code == 429 and state.consecutive_429 >= self.settings.consecutive_429_threshold:
                 cooldown = max(wait, self.settings.cooldown_seconds)
                 state.cooldown_until = self.monotonic() + cooldown
-                raise SourceCoolingDown(f"{source} entered {cooldown:.1f}s cooldown after repeated 429")
+                reason = _upstream_reason(response)
+                detail = f" ({reason})" if reason else ""
+                tip = _api_key_tip(source)
+                raise SourceCoolingDown(
+                    f"{source} entered {cooldown:.1f}s cooldown after repeated 429{detail}.{tip}".rstrip()
+                )
             if attempt >= self.settings.max_retries:
                 response.raise_for_status()
             self.sleep(wait)

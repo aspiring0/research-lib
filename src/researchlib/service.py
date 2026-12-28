@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
+import httpx
+
 from .config import (
     DEFAULT_PROVIDERS,
     VALID_PREPRINT_POLICIES,
@@ -16,7 +18,7 @@ from .config import (
     ProviderSettings,
     Settings,
 )
-from .http import HTTPClient, sanitize_error_message
+from .http import HTTPClient, RequestBudgetExceeded, SourceCoolingDown, sanitize_error_message
 from .merge import MergedRecord, merge_records
 from .models import PaperRecord, RealtimeSearchResult, SearchFilters
 from .progress import ProgressCallback, emit_progress
@@ -454,7 +456,7 @@ class SearchService:
         provider_queries: list[tuple[str, str]] = []
         for query_index, query in enumerate(queries):
             if provider.name == "crossref" and query:
-                variants = plain_variants(query, max_variants=3 if mode == "quick" else 6)
+                variants = plain_variants(query, max_variants=2 if mode == "quick" else 6)
                 provider_queries.extend((f"q{query_index + 1}v{i + 1}", variant) for i, variant in enumerate(variants))
             else:
                 provider_queries.append((f"q{query_index + 1}", query))
@@ -512,8 +514,13 @@ class SearchService:
                     if page_idx == 0 and active_filters.rerank and not page.reranked:
                         result.notes.append("OpenAlex rerank unavailable (meta.reranked=false); used local ranking")
                 except Exception as exc:
-                    # Graceful fallback when rerank=true fails on OpenAlex: retry once without rerank
-                    if page_idx == 0 and active_filters.rerank and not is_enhancement:
+                    # Graceful fallback when rerank=true fails on OpenAlex: retry once without rerank,
+                    # except when the source is already cooling down, out of budget, or unreachable.
+                    non_retryable_fallback = isinstance(
+                        exc,
+                        (SourceCoolingDown, RequestBudgetExceeded, httpx.TimeoutException, httpx.ConnectError),
+                    )
+                    if page_idx == 0 and active_filters.rerank and not is_enhancement and not non_retryable_fallback:
                         result.notes.append(
                             f"OpenAlex rerank failed ({sanitize_error_message(f'{type(exc).__name__}: {exc}')}); "
                             "fell back to standard search"

@@ -37,11 +37,20 @@ class CrossrefProvider(Provider):
         per_page: int | None = None,
     ) -> DiscoveryPage:
         rows = min(per_page or self.per_page, 1000)
+        use_offset = filters.sort == "recent"
         params: dict[str, Any] = {
             "rows": rows,
-            "cursor": cursor or "*",
             "select": "DOI,title,author,published,published-print,published-online,container-title,type,abstract,URL,ISSN",
         }
+        offset = int(cursor or 0) if use_offset else 0
+        if use_offset:
+            # Crossref rejects combining `cursor=*` with `sort=published`
+            # (400 sort-criteria-incompatible-with-cursor); use offset pagination instead.
+            params["offset"] = offset
+            params["sort"] = "published"
+            params["order"] = "desc"
+        else:
+            params["cursor"] = cursor or "*"
         if query and query.strip():
             query_param = "query.title" if filters.scope == "title" else "query.bibliographic"
             params[query_param] = plain_query(query)
@@ -53,9 +62,6 @@ class CrossrefProvider(Provider):
         journal_names = [v for v in filters.effective_venues if v.casefold() != "arxiv"]
         if journal_names and not filters.venue_issns:
             params["query.container-title"] = " ".join(journal_names)
-        if filters.sort == "recent":
-            params["sort"] = "published"
-            params["order"] = "desc"
         clauses = []
         start_date = filters.start_date or (f"{filters.from_year}-01-01" if filters.from_year else None)
         end_date = filters.end_date or (f"{filters.to_year}-12-31" if filters.to_year else None)
@@ -76,7 +82,15 @@ class CrossrefProvider(Provider):
         ).json()["message"]
         items = message.get("items", [])
         records = [self._parse(item, i + 1) for i, item in enumerate(items)]
-        next_cursor = message.get("next-cursor")
+        if use_offset:
+            total = message.get("total-results")
+            next_offset = offset + len(records)
+            has_more_offset = bool(records) and len(records) >= rows and next_offset < 10000
+            if isinstance(total, int) and next_offset >= total:
+                has_more_offset = False
+            next_cursor = str(next_offset) if has_more_offset else None
+        else:
+            next_cursor = message.get("next-cursor")
         return DiscoveryPage(
             records=records,
             next_cursor=next_cursor,
@@ -122,9 +136,13 @@ class CrossrefProvider(Provider):
         if from_index_date:
             clauses.append(f"from-index-date:{from_index_date}")
         endpoint = f"https://api.crossref.org/journals/{quote(issn, safe='')}/works"
+        effective_rows = min(rows or self.per_page, 1000)
+        offset = int(cursor or 0)
+        # Crossref rejects combining `cursor=*` with `sort=published`
+        # (400 sort-criteria-incompatible-with-cursor); use offset pagination instead.
         params: dict[str, Any] = {
-            "rows": min(rows or self.per_page, 1000),
-            "cursor": cursor or "*",
+            "rows": effective_rows,
+            "offset": offset,
             "filter": ",".join(clauses),
             "sort": "published",
             "order": "desc",
@@ -138,7 +156,12 @@ class CrossrefProvider(Provider):
         ).json()["message"]
         items = message.get("items", [])
         records = [self._parse(item, index + 1) for index, item in enumerate(items)]
-        next_cursor = message.get("next-cursor")
+        total = message.get("total-results")
+        next_offset = offset + len(records)
+        has_more_offset = bool(records) and len(records) >= effective_rows and next_offset < 10000
+        if isinstance(total, int) and next_offset >= total:
+            has_more_offset = False
+        next_cursor = str(next_offset) if has_more_offset else None
         actual = f"ISSN:{issn} FILTER:{','.join(clauses)}"
         return DiscoveryPage(
             records=records,

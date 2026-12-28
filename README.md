@@ -39,6 +39,7 @@ remove the previous release directory printed on update. Keep personal settings 
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
+rlib setup       # configure free OPENALEX_API_KEY, CONTACT_EMAIL, and NCBI_API_KEY
 rlib doctor
 rlib watchlists
 ```
@@ -63,17 +64,17 @@ managed releases, keeping personal settings. `rlib uninstall --purge` also asks 
 `~/.config/researchlib`, including keys and watchlists. External config paths and
 project files are left alone. Manual pip installations use their own package manager.
 
-Optional environment variables (put in `./.env`, `~/.config/researchlib/.env`, or your MCP host config):
+Recommended free API keys & contact email (run `rlib setup` to save to `~/.config/researchlib/.env` with `0600` permissions — automatically loaded by both `rlib` and `rlib-mcp`; or set in `./.env` / your MCP host config):
 
 ```dotenv
-CONTACT_EMAIL=you@example.org
-OPENALEX_API_KEY=
-NCBI_API_KEY=
+OPENALEX_API_KEY=   # free at https://openalex.org/settings/api (avoids anonymous 503/429 pauses & enables cursor paging)
+CONTACT_EMAIL=you@example.org   # enters Crossref Polite Pool (much faster) and identifies requests
+NCBI_API_KEY=       # free at https://account.ncbi.nlm.nih.gov/settings/ (raises PubMed limit from 3 to 10 req/s)
 RESEARCHLIB_CONFIG=
 RESEARCHLIB_CONFIG_DIR=~/.config/researchlib
 ```
 
-**Never commit or share real API keys.** An OpenAlex key is recommended for cursor-based paging and higher rate limits; `NCBI_API_KEY` raises PubMed throughput.
+**Never commit or share real API keys.** Without `OPENALEX_API_KEY`, OpenAlex anonymous search shares a 1,000/day credit pool and may pause under load; without `CONTACT_EMAIL`, Crossref uses the slower public pool.
 
 ## Configuration & discovery
 
@@ -335,6 +336,7 @@ Run `rlib --help` or `rlib <command> --help` at any time for inline help.
 | `rlib track venues` | — | `-v, --venue` (any journal name, slug, alias, or ISSN; repeatable/CSV; unknown names auto-resolved via OpenAlex); `-q, --query` (keyword filter); `--scope`; `--days` (default `7`); `--from-date`, `--to-date`; `--all-types` (include editorials/corrections instead of research articles only); `-n, --limit` (default `20`) |
 | `rlib track preprints` | — | `-q, --query` (keyword filter); `--scope`; `-s, --sources` (`arxiv`, `biorxiv`, `medrxiv`; default all three); `-c, --category` (arXiv/bioRxiv category; repeatable/CSV); `--days` (default `7`); `--from-date`, `--to-date`; `-n, --limit` (default `20`) |
 | `rlib watch [name]` / `rlib track watchlist <name>` | optional `name` (watchlist slug from `watchlists.yml`; omit when passing `-v`) | `-v, --venue` (custom journal names/ISSNs; overrides preset journals if `name` is given); `-q, --query` (keyword filter when watching custom journals); `--scope`; `--days`; `--from-date`, `--to-date`; `--all-types`; `-n, --limit`; `--preview` (named presets, text or JSON) |
+| `rlib setup` | — | `--openalex-key`, `--email`, `--ncbi-key`, `--clear`, `--show` (interactive by default; saves to `~/.config/researchlib/.env` with `0600` permissions for CLI and MCP) |
 | `rlib venues` | — | `-f, --format text\|json` |
 | `rlib watchlists` | — | `-f, --format text\|json` |
 | `rlib doctor` | — | `-f, --format text\|json` (shows resolved config paths, enabled providers, env key presence) |

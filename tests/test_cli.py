@@ -503,3 +503,56 @@ def test_offline_watchlist_preview_user_override(tmp_path, monkeypatch):
             result = runner.invoke(cli.app, ["track", "watchlist", "mine", "--preview"])
             assert result.exit_code == 2
             assert "watchlists.yml" in result.output and hint in result.output, result.output
+
+
+def test_setup_command_saves_env_atomically_and_never_prints_secrets(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RESEARCHLIB_CONFIG_DIR", str(tmp_path))
+    for key in ("OPENALEX_API_KEY", "CONTACT_EMAIL", "NCBI_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text("# user comment\nCUSTOM_VAR=keep_me\n", encoding="utf-8")
+
+    res = runner.invoke(
+        cli.app,
+        ["setup", "--openalex-key", "oa_secret_999", "--email", "alice@example.org", "--ncbi-key", "ncbi_secret_888"],
+    )
+    assert res.exit_code == 0, res.output
+    assert "oa_secret_999" not in res.output
+    assert "ncbi_secret_888" not in res.output
+    assert "OPENALEX_API_KEY=set" in res.output
+    assert os.getenv("OPENALEX_API_KEY") == "oa_secret_999"
+    mode = stat.S_IMODE(env_file.stat().st_mode)
+    assert mode == 0o600
+    text = env_file.read_text(encoding="utf-8")
+    assert "CUSTOM_VAR=keep_me" in text
+    assert "OPENALEX_API_KEY=oa_secret_999" in text
+    assert "CONTACT_EMAIL=alice@example.org" in text
+    assert "NCBI_API_KEY=ncbi_secret_888" in text
+
+    show_res = runner.invoke(cli.app, ["setup", "--show"])
+    assert show_res.exit_code == 0, show_res.output
+    assert "oa_secret_999" not in show_res.output
+    assert "OPENALEX_API_KEY: set" in show_res.output
+
+    clear_res = runner.invoke(cli.app, ["setup", "--clear", "OPENALEX_API_KEY"])
+    assert clear_res.exit_code == 0, clear_res.output
+    assert os.getenv("OPENALEX_API_KEY") is None
+    assert "OPENALEX_API_KEY=" not in env_file.read_text(encoding="utf-8")
+    assert "CUSTOM_VAR=keep_me" in env_file.read_text(encoding="utf-8")
+
+
+def test_doctor_prints_missing_key_guidance(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RESEARCHLIB_CONFIG_DIR", str(tmp_path))
+    for key in ("OPENALEX_API_KEY", "CONTACT_EMAIL", "NCBI_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+
+    res = runner.invoke(cli.app, ["doctor"])
+    assert res.exit_code == 0, res.output
+    assert "rlib setup" in res.output
+    assert "OPENALEX_API_KEY" in res.output
+    assert "https://openalex.org/settings/api" in res.output

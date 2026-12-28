@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import xml.etree.ElementTree as ET
 
@@ -20,6 +21,14 @@ class ArxivProvider(Provider):
         self.http = http
         self.page_size = min(max(page_size, 1), 2000)
         self.min_interval = max(min_interval, 3.0)
+
+    @staticmethod
+    def _headers() -> dict[str, str]:
+        email = os.getenv("CONTACT_EMAIL")
+        agent = "researchlib/0.3"
+        if email:
+            agent += f" (mailto:{email})"
+        return {"User-Agent": agent}
 
     def discover(
         self,
@@ -74,6 +83,7 @@ class ArxivProvider(Provider):
                 "sortBy": sort_by,
                 "sortOrder": "descending",
             },
+            headers=self._headers(),
             min_interval=self.min_interval,
         )
         records = self._parse(response.content, start_index)
@@ -88,6 +98,7 @@ class ArxivProvider(Provider):
             self.name,
             self.url,
             params={"id_list": ",".join(ids), "max_results": len(ids)},
+            headers=self._headers(),
             min_interval=self.min_interval,
         )
         return self._parse(response.content, 0)

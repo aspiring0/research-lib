@@ -48,10 +48,11 @@ the shared current link. Both commands must resolve to the same release. Existin
 commands abort installation. Failed builds leave the previous release active. Running clients
 may still need old environments, so cleanup is manual.
 
-The website publishes a standalone copy of `scripts/install.py` at `senmao_org/public/rlib.py`.
-Compare the files before publishing an installer change. Editable installs use the checkout's
-config directory. Wheels include only the three public YAML defaults under the package.
-User overrides and secrets belong outside release directories.
+`senmao.org/rlib.py` is a permanent thin bootstrapper that fetches and executes
+`scripts/install.py` from GitHub `main` (single source of truth; no manual file sync
+needed when updating the installer). Editable installs use the checkout's config directory.
+Wheels include only the three public YAML defaults under the package. User overrides and
+secrets belong outside release directories.
 
 ## CLI behavior
 

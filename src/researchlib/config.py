@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ class HTTPSettings(BaseModel):
     max_retries: int = 3
     backoff_seconds: float = 0.5
     max_backoff_seconds: float = 30
+    max_retry_wait_seconds: float = 10.0
     cooldown_seconds: float = 60
     consecutive_429_threshold: int = 3
     memory_cache_ttl_seconds: int = 300
@@ -155,8 +157,120 @@ class Settings(BaseModel):
         ]
 
 
+ENV_KEY_SPECS: tuple[dict[str, str], ...] = (
+    {
+        "key": "OPENALEX_API_KEY",
+        "label": "OpenAlex API key",
+        "url": "https://openalex.org/settings/api",
+        "benefit": "free; avoids anonymous 503/429 pauses, enables cursor paging & higher limits",
+    },
+    {
+        "key": "CONTACT_EMAIL",
+        "label": "Contact email",
+        "url": "",
+        "benefit": "enters Crossref Polite Pool (much faster) and identifies requests to OpenAlex/PubMed/arXiv",
+    },
+    {
+        "key": "NCBI_API_KEY",
+        "label": "NCBI (PubMed) API key",
+        "url": "https://account.ncbi.nlm.nih.gov/settings/",
+        "benefit": "free; raises PubMed rate limit from 3 to 10 req/s",
+    },
+)
+
+
 def user_config_dir() -> Path:
     return Path(os.getenv("RESEARCHLIB_CONFIG_DIR", "~/.config/researchlib")).expanduser()
+
+
+def user_env_path() -> Path:
+    return user_config_dir() / ".env"
+
+
+def read_env_file(path: Path | None = None) -> dict[str, str]:
+    target = path if path is not None else user_env_path()
+    values: dict[str, str] = {}
+    if not target.exists():
+        return values
+    for raw_line in target.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if key and key.replace("_", "").isalnum():
+            values[key] = value.strip().strip("\"'")
+    return values
+
+
+def _format_env_value(value: str) -> str:
+    cleaned = value.strip()
+    if any(ch in cleaned for ch in (" ", "#", '"', "'", "\t")):
+        escaped = cleaned.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    return cleaned
+
+
+def save_env_values(updates: dict[str, str | None], path: Path | None = None) -> Path:
+    """Atomically update keys in ~/.config/researchlib/.env with 0600 permissions."""
+    target = path if path is not None else user_env_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    existing_lines = target.read_text(encoding="utf-8").splitlines() if target.exists() else []
+    normalized: dict[str, str | None] = {}
+    for raw_key, raw_val in updates.items():
+        key = raw_key.strip()
+        if not key or not key.replace("_", "").isalnum():
+            raise ValueError(f"invalid environment variable name: {raw_key!r}")
+        if raw_val is None or not str(raw_val).strip():
+            normalized[key] = None
+        else:
+            val = str(raw_val).strip()
+            if "\n" in val or "\r" in val:
+                raise ValueError(f"newline not allowed in value for {key}")
+            normalized[key] = val
+
+    out_lines: list[str] = []
+    seen: set[str] = set()
+    for raw_line in existing_lines:
+        stripped = raw_line.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            key = stripped.split("=", 1)[0].strip()
+            if key in normalized:
+                seen.add(key)
+                val = normalized[key]
+                if val is not None:
+                    out_lines.append(f"{key}={_format_env_value(val)}")
+                continue
+        out_lines.append(raw_line)
+    for key, val in normalized.items():
+        if key not in seen and val is not None:
+            out_lines.append(f"{key}={_format_env_value(val)}")
+
+    content = ("\n".join(out_lines) + "\n") if out_lines else ""
+    fd, tmp_name = tempfile.mkstemp(prefix=".env.", suffix=".tmp", dir=str(target.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+        except (AttributeError, OSError):
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        os.replace(tmp_path, target)
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+    for key, val in normalized.items():
+        if val is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = val
+    return target
 
 
 def repo_config_dir() -> Path:

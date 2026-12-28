@@ -13,6 +13,7 @@ import typer
 
 from . import app as api
 from .cli import _echo, _paper, _split_authors, _split_csv, _summary
+from .config import ENV_KEY_SPECS, load_dotenv, read_env_file, save_env_values, user_env_path
 from .formatting import format_bibtex, format_markdown
 from .progress import TerminalProgress
 
@@ -421,8 +422,16 @@ class InteractiveSession:
         self.prompter: Prompter = prompter or QuestionaryPrompter()
 
     def run(self) -> None:
+        load_dotenv()
         _echo("ResearchLib Interactive CLI (stateless real-time literature discovery)", fg=typer.colors.CYAN, bold=True)
         _echo("Use arrow keys to navigate, Enter to select, Ctrl+C to go back/exit.", fg=typer.colors.BRIGHT_BLACK)
+        missing_recommended = [k for k in ("OPENALEX_API_KEY", "CONTACT_EMAIL") if not os.getenv(k)]
+        if missing_recommended:
+            _echo(
+                f"Tip: {' / '.join(missing_recommended)} not set — choose 'Configure API keys' below "
+                "or run 'rlib setup' to avoid rate limits and slow searches.",
+                fg=typer.colors.YELLOW,
+            )
         typer.echo()
         while True:
             action = self.prompter.select(
@@ -434,6 +443,7 @@ class InteractiveSession:
                     PromptChoice("Track preprints (arXiv / bioRxiv / medRxiv)", "track_preprints"),
                     PromptChoice("Get paper details & abstracts (by ID)", "get"),
                     PromptChoice("Explore related papers (references & citations)", "related"),
+                    PromptChoice("Configure API keys & email (rlib setup)", "setup"),
                     PromptChoice("Inspect config & diagnostics (watchlists / venues / doctor)", "config"),
                     PromptChoice("Exit", "exit"),
                 ],
@@ -453,8 +463,37 @@ class InteractiveSession:
                 self._flow_get_papers()
             elif action == "related":
                 self._flow_related()
+            elif action == "setup":
+                self._flow_setup()
             elif action == "config":
                 self._flow_config()
+
+    def _flow_setup(self) -> None:
+        env_path = user_env_path()
+        file_vals = read_env_file(env_path)
+        _echo(f"Configure API keys & email ({env_path})", fg=typer.colors.CYAN, bold=True)
+        _echo("Leave blank to keep current value; enter '-' to clear.", fg=typer.colors.BRIGHT_BLACK)
+        updates: dict[str, str | None] = {}
+        for spec in ENV_KEY_SPECS:
+            key = spec["key"]
+            status = "set" if (file_vals.get(key) or os.getenv(key)) else "unset"
+            hint = f" | {spec['url']}" if spec["url"] else ""
+            _echo(f"{spec['label']} ({key}) [{status}] — {spec['benefit']}{hint}", indent="  ")
+            raw = self.prompter.text(f"{key} (Enter to keep):")
+            if raw is None:
+                return
+            val = raw.strip()
+            if val == "-":
+                updates[key] = None
+            elif val:
+                updates[key] = val
+        if not updates:
+            _echo("No changes made.", fg=typer.colors.BRIGHT_BLACK)
+            typer.echo()
+            return
+        saved = save_env_values(updates, env_path)
+        _echo(f"Saved to {saved} (shared by CLI and MCP).", fg=typer.colors.GREEN)
+        typer.echo()
 
     # ------------------------------------------------------------------
     # Sub-flows

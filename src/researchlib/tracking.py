@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 import yaml
 
 from .config import DEFAULT_PREPRINT_SOURCES, VALID_SEARCH_SCOPES, Settings
-from .http import HTTPClient
+from .http import HTTPClient, sanitize_error_message
 from .merge import merge_records
 from .models import PaperRecord, SearchFilters, TrackResult
 from .progress import ProgressCallback, emit_progress
@@ -211,7 +211,9 @@ class RealtimeTracker:
                     has_more = True
                 emit_progress(on_progress, f"OpenAlex returned {len(records)} candidate(s)...")
             except Exception as exc:
-                failures[f"openalex:batch{idx // chunk_size + 1}"] = f"{type(exc).__name__}: {str(exc)[:240]}"
+                failures[f"openalex:batch{idx // chunk_size + 1}"] = sanitize_error_message(
+                    f"{type(exc).__name__}: {exc}"
+                )
                 emit_progress(on_progress, "OpenAlex failed; falling back to Crossref...")
 
         # Supplement with Crossref when tracking a focused set of venues (freshest DOI registrations)
@@ -250,7 +252,7 @@ class RealtimeTracker:
                         records.extend(found)
                         has_more = has_more or more
                     except Exception as exc:
-                        failures[key] = f"{type(exc).__name__}: {str(exc)[:240]}"
+                        failures[key] = sanitize_error_message(f"{type(exc).__name__}: {exc}")
                     emit_progress(on_progress, f"Crossref ({cr_done}/{len(cr_jobs)}): {item.slug}")
 
         merged = merge_records(records)
@@ -367,7 +369,7 @@ class RealtimeTracker:
                     has_more = has_more or more
                     emit_progress(on_progress, f"Preprints ({done}/{len(requested)}): {source} ({len(found)})")
                 except Exception as exc:
-                    failures[source] = f"{type(exc).__name__}: {str(exc)[:240]}"
+                    failures[source] = sanitize_error_message(f"{type(exc).__name__}: {exc}")
                     emit_progress(on_progress, f"Preprints ({done}/{len(requested)}): {source} (failed)")
 
         merged = merge_records(records)
@@ -550,7 +552,7 @@ class RealtimeTracker:
                         failures[f"{label}:{k}"] = v
                     emit_progress(on_progress, f"Watchlist '{slug}' ({done}/{len(jobs)}): {label} ({len(sub.results)})")
                 except Exception as exc:
-                    failures[label] = f"{type(exc).__name__}: {str(exc)[:240]}"
+                    failures[label] = sanitize_error_message(f"{type(exc).__name__}: {exc}")
                     emit_progress(on_progress, f"Watchlist '{slug}' ({done}/{len(jobs)}): {label} (failed)")
 
         merged = merge_records(records)

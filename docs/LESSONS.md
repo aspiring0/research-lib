@@ -1,4 +1,4 @@
 # Lessons learned
 
-Keep the installer and website launch instructions in sync. A local build of the
-site does not establish that the public installer URL serves the new script.
+`senmao.org/rlib.py` delegates to GitHub `main`'s `scripts/install.py`; push installer
+changes to `main` before testing the public URL.

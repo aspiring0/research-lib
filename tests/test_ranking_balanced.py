@@ -517,6 +517,33 @@ def test_openalex_quick_rerank_and_graceful_fallback_without_leaking_secrets(mon
     assert all("sort=balanced" not in u for u in seen_urls)
 
 
+def test_openalex_rerank_does_not_retry_when_cooling_down(monkeypatch):
+    monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            503,
+            headers={"Retry-After": "60"},
+            json={"message": "Anonymous search is paused while the search cluster recovers."},
+            request=request,
+        )
+
+    http = HTTPClient(HTTPSettings(max_retries=3), transport=httpx.MockTransport(handler))
+    settings = Settings()
+    registry = ProviderRegistry()
+    registry.register(OpenAlexProvider(http, per_page=60, semantic_search=True, rerank=True, venue_metrics=True))
+    service = SearchService(registry, settings)
+    res = service.search("star formation", mode="quick", sort="balanced")
+    http.close()
+
+    assert calls == 1
+    assert res.status == "error"
+    assert any("rlib setup" in msg for msg in res.failures.values())
+
+
 def test_explicit_sources_without_openalex_never_calls_openalex():
     called = []
 

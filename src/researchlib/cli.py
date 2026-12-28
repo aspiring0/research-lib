@@ -15,6 +15,7 @@ import typer
 
 from . import __version__, maintenance
 from . import app as api
+from .config import ENV_KEY_SPECS, load_dotenv, read_env_file, save_env_values, user_env_path
 from .formatting import format_bibtex, format_markdown
 from .progress import TerminalProgress
 
@@ -78,16 +79,17 @@ MAIN_EPILOG = """\
     rlib watch gmgc-resources --days 30
     rlib watch smorf-prediction -v "Nature,Science" -f markdown
 
-[bold]7. venues / watchlists / doctor / interactive[/bold] — Inspect config or launch guided wizard
+[bold]7. setup / venues / watchlists / doctor / interactive[/bold] — Configure API keys, inspect config, or launch wizard
   Usage:   rlib               (launches interactive wizard in a terminal)
            rlib interactive   (explicitly launch interactive wizard)
+           rlib setup         (configure OPENALEX_API_KEY, CONTACT_EMAIL, NCBI_API_KEY)
            rlib venues [-f text|json]
            rlib watchlists [-f text|json]
            rlib doctor [-f text|json]
 
 [bold cyan]Config & Environment[/bold cyan]
   • Config lookup: RESEARCHLIB_CONFIG -> ./config/ -> ~/.config/researchlib/
-  • Env keys (.env or ~/.config/researchlib/.env):
+  • API keys & email (shared by CLI and MCP): run `rlib setup` (saves to ~/.config/researchlib/.env)
     OPENALEX_API_KEY, CONTACT_EMAIL, NCBI_API_KEY, RESEARCHLIB_NO_PROGRESS
   • Run `rlib <cmd> --help` (e.g. `rlib search --help`) for every option.
 """
@@ -295,6 +297,21 @@ def _summary(data: dict[str, Any], prefix: str = "") -> None:
     _echo("-" * min(shutil.get_terminal_size(fallback=(100, 24)).columns, 72), fg=typer.colors.BRIGHT_BLACK)
     for source, message in failures.items():
         _echo(f"Warning [{source}]: {message}", fg=typer.colors.YELLOW, indent="  ")
+    if failures and not any("rlib setup" in str(msg) for msg in failures.values()):
+        missing_tips: list[str] = []
+        failed_keys = " ".join(failures).lower()
+        if "openalex" in failed_keys and not os.getenv("OPENALEX_API_KEY"):
+            missing_tips.append("OPENALEX_API_KEY")
+        if "pubmed" in failed_keys and not os.getenv("NCBI_API_KEY"):
+            missing_tips.append("NCBI_API_KEY")
+        if "crossref" in failed_keys and not os.getenv("CONTACT_EMAIL"):
+            missing_tips.append("CONTACT_EMAIL")
+        if missing_tips:
+            _echo(
+                f"Tip: run 'rlib setup' to configure {' / '.join(missing_tips)} for faster, reliable searches.",
+                fg=typer.colors.YELLOW,
+                indent="  ",
+            )
 
 
 def _author_line(paper: dict[str, Any]) -> str | None:
@@ -955,6 +972,97 @@ def list_watchlists_cmd(
             _echo(f"query: {wl['query']}", fg=typer.colors.BRIGHT_BLACK, indent="   ")
 
 
+@app.command("setup")
+def setup_cmd(
+    openalex_key: str | None = typer.Option(
+        None, "--openalex-key", help="Set OPENALEX_API_KEY (free at https://openalex.org/settings/api)."
+    ),
+    email: str | None = typer.Option(
+        None, "--email", help="Set CONTACT_EMAIL (enters Crossref Polite Pool and identifies API requests)."
+    ),
+    ncbi_key: str | None = typer.Option(
+        None, "--ncbi-key", help="Set NCBI_API_KEY (free at https://account.ncbi.nlm.nih.gov/settings/)."
+    ),
+    clear: list[str] | None = typer.Option(
+        None, "--clear", help="Remove an existing key (OPENALEX_API_KEY, CONTACT_EMAIL, or NCBI_API_KEY)."
+    ),
+    show: bool = typer.Option(
+        False, "--show", help="Show current key status (set/unset) and env file path without prompting."
+    ),
+) -> None:
+    """Configure free API keys and contact email in ~/.config/researchlib/.env (shared by CLI and MCP)."""
+    load_dotenv()
+    env_path = user_env_path()
+    file_vals = read_env_file(env_path)
+    valid_keys = {spec["key"] for spec in ENV_KEY_SPECS}
+
+    if show:
+        _echo(f"Env file: {env_path} ({'exists' if env_path.exists() else 'not created yet'})", fg=typer.colors.CYAN)
+        for spec in ENV_KEY_SPECS:
+            key = spec["key"]
+            status = "set" if (key in file_vals or os.getenv(key)) else "unset"
+            color = typer.colors.GREEN if status == "set" else typer.colors.YELLOW
+            _echo(f"{key}: {status} — {spec['benefit']}", fg=color, indent="  ")
+            if status == "unset" and spec["url"]:
+                _echo(f"Get a free key: {spec['url']}", fg=typer.colors.BRIGHT_BLACK, indent="    ")
+        return
+
+    updates: dict[str, str | None] = {}
+    if openalex_key is not None:
+        updates["OPENALEX_API_KEY"] = openalex_key.strip() or None
+    if email is not None:
+        updates["CONTACT_EMAIL"] = email.strip() or None
+    if ncbi_key is not None:
+        updates["NCBI_API_KEY"] = ncbi_key.strip() or None
+    for raw_clear in _split_csv(clear) or []:
+        key = raw_clear.strip().upper()
+        if key not in valid_keys:
+            raise typer.BadParameter(f"unsupported key {raw_clear!r}; expected one of: {', '.join(sorted(valid_keys))}")
+        updates[key] = None
+
+    if not updates:
+        _echo("ResearchLib API Key Setup", fg=typer.colors.CYAN, bold=True)
+        _echo(
+            f"Values are saved to {env_path} (mode 0600) and loaded automatically by both `rlib` and `rlib-mcp`.",
+            fg=typer.colors.BRIGHT_BLACK,
+        )
+        _echo("Press Enter to keep the current value, or enter '-' to clear a key.", fg=typer.colors.BRIGHT_BLACK)
+        typer.echo()
+        for spec in ENV_KEY_SPECS:
+            key = spec["key"]
+            is_set = bool(file_vals.get(key) or os.getenv(key))
+            status = "set" if is_set else "unset"
+            _echo(f"{spec['label']} ({key}) [{status}]", fg=typer.colors.CYAN, bold=True)
+            _echo(spec["benefit"], indent="  ")
+            if spec["url"]:
+                _echo(f"Free key: {spec['url']}", fg=typer.colors.BRIGHT_BLACK, indent="  ")
+            prompt_label = f"  {key} (Enter to keep)"
+            raw = typer.prompt(
+                prompt_label,
+                default="",
+                show_default=False,
+                hide_input=(key != "CONTACT_EMAIL"),
+            ).strip()
+            if raw == "-":
+                updates[key] = None
+            elif raw:
+                updates[key] = raw
+            typer.echo()
+
+    if not updates:
+        _echo("No changes made.", fg=typer.colors.BRIGHT_BLACK)
+        return
+
+    saved_path = save_env_values(updates, env_path)
+    _echo(f"Saved configuration to {saved_path} (permissions 0600).", fg=typer.colors.GREEN)
+    summary = ", ".join(
+        f"{spec['key']}={'set' if os.getenv(spec['key']) else 'unset'}"
+        for spec in ENV_KEY_SPECS
+    )
+    _echo(f"env: {summary}", indent="  ")
+    _echo("Restart any running MCP clients so they pick up updated keys.", fg=typer.colors.BRIGHT_BLACK, indent="  ")
+
+
 @app.command("doctor")
 def doctor_cmd(
     format: SimpleFormat = typer.Option(SimpleFormat.text, "--format", "-f"),
@@ -972,5 +1080,14 @@ def doctor_cmd(
     _echo(f"config: {data['config_path'] or '(defaults)'}", indent="  ")
     _echo(f"venues_file: {data['venues_file']}", indent="  ")
     _echo(f"watchlists_file: {data['watchlists_file']}", indent="  ")
+    _echo(f"env_file: {data['env_file']}", indent="  ")
     env_summary = ", ".join(f"{k}={'set' if v else 'unset'}" for k, v in data["env"].items())
     _echo(f"env: {env_summary}", indent="  ")
+    missing = [spec for spec in ENV_KEY_SPECS if not data["env"].get(spec["key"])]
+    if missing:
+        typer.echo()
+        _echo("Recommended API keys / email not yet configured:", fg=typer.colors.YELLOW, bold=True)
+        for spec in missing:
+            suffix = f" ({spec['url']})" if spec["url"] else ""
+            _echo(f"- {spec['key']}: {spec['benefit']}{suffix}", fg=typer.colors.YELLOW, indent="  ")
+        _echo("Run `rlib setup` to configure once for both CLI and MCP.", fg=typer.colors.CYAN, indent="  ")

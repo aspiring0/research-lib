@@ -282,6 +282,7 @@ def install():
     print(f"Installed {BIN / 'rlib'} and {BIN / 'rlib-mcp'}")
     if shutil.which("rlib") != str(BIN / "rlib"):
         print('Run: export PATH="$HOME/.local/bin:$PATH"')
+    print("Configure free API keys (recommended to avoid rate limits & slow searches): rlib setup")
     print("Check configuration: rlib doctor")
     if previous:
         print(f"After restarting MCP clients, you can remove the old environment: {previous}")

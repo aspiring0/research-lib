@@ -7,7 +7,7 @@ import re
 from functools import lru_cache
 from typing import Any, Literal
 
-from .config import VALID_PREPRINT_POLICIES, VALID_SEARCH_SCOPES, load_settings
+from .config import VALID_PREPRINT_POLICIES, VALID_SEARCH_SCOPES, load_settings, user_env_path
 from .details import DetailsService, compact_paper
 from .http import HTTPClient
 from .models import RealtimeSearchResult, RelatedPapersResult, SearchFilters, TrackResult
@@ -377,6 +377,7 @@ def doctor_info() -> dict[str, Any]:
         "preprint_sources": list(settings.tracking.default_preprint_sources),
         "venues": len(venues),
         "watchlists": len(watchlists),
+        "env_file": str(user_env_path()),
         "env": {
             "CONTACT_EMAIL": bool(os.getenv("CONTACT_EMAIL")),
             "OPENALEX_API_KEY": bool(os.getenv("OPENALEX_API_KEY")),

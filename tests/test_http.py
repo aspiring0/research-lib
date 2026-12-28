@@ -67,3 +67,54 @@ def test_compressed_response_replay_does_not_double_decompress(http_settings):
             assert calls == 1
         finally:
             client.close()
+
+
+def test_long_retry_after_on_503_fast_fails_with_api_key_tip(http_settings, monkeypatch):
+    """503/429 with Retry-After > max_retry_wait_seconds must enter cooldown immediately without sleeping."""
+    monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
+    calls, sleeps = [], []
+
+    def handler(request):
+        calls.append(str(request.url))
+        return httpx.Response(
+            503,
+            headers={"Retry-After": "60"},
+            json={"error": "Search temporarily unavailable", "message": "Anonymous search is paused"},
+            request=request,
+        )
+
+    from researchlib.http import SourceCoolingDown
+
+    client = HTTPClient(http_settings, transport=httpx.MockTransport(handler), sleep=sleeps.append)
+    try:
+        try:
+            client.get("openalex", "https://api.openalex.org/works")
+            assert False, "expected SourceCoolingDown"
+        except SourceCoolingDown as exc:
+            msg = str(exc)
+            assert "Anonymous search is paused" in msg
+            assert "rlib setup" in msg
+        assert len(calls) == 1
+        assert sleeps == []
+    finally:
+        client.close()
+
+
+def test_429_without_retry_after_respects_min_interval(http_settings):
+    """arXiv-like sources with min_interval must not retry 429 faster than min_interval."""
+    calls, sleeps = [], []
+
+    def handler(request):
+        calls.append(str(request.url))
+        if len(calls) == 1:
+            return httpx.Response(429, text="Rate exceeded.", request=request)
+        return httpx.Response(200, text="ok", request=request)
+
+    client = HTTPClient(http_settings, transport=httpx.MockTransport(handler), sleep=sleeps.append)
+    try:
+        resp = client.get("arxiv", "https://export.arxiv.org/api/query", min_interval=3.0)
+        assert resp.status_code == 200
+        assert len(calls) == 2
+        assert sleeps and sleeps[0] >= 3.0
+    finally:
+        client.close()

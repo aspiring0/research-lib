@@ -127,3 +127,43 @@ def test_crossref_doi_lookup_twice_with_gzip_cache(http_settings):
         assert calls == 1
     finally:
         http.close()
+
+
+def test_crossref_recent_and_track_venue_never_mix_cursor_and_sort_published(http_settings):
+    """Crossref rejects combining cursor=* with sort=published (400 sort-criteria-incompatible-with-cursor)."""
+    seen: list[dict[str, str]] = []
+
+    def handler(request):
+        seen.append(dict(request.url.params))
+        return httpx.Response(200, json={"message": {"items": [], "total-results": 0}}, request=request)
+
+    http = client(http_settings, handler)
+    provider = CrossrefProvider(http, 20)
+    try:
+        provider.discover("microprotein", SearchFilters(sort="recent"))
+        provider.track_venue("0028-0836", "2026-12-20", "2026-12-27")
+        provider.discover("microprotein", SearchFilters(sort="relevance"))
+    finally:
+        http.close()
+
+    assert seen[0]["sort"] == "published" and "offset" in seen[0] and "cursor" not in seen[0]
+    assert seen[1]["sort"] == "published" and "offset" in seen[1] and "cursor" not in seen[1]
+    assert seen[2]["cursor"] == "*" and "sort" not in seen[2]
+
+
+def test_arxiv_sends_polite_user_agent(http_settings, monkeypatch):
+    monkeypatch.setenv("CONTACT_EMAIL", "researcher@example.org")
+    seen_ua: list[str] = []
+    atom = b'<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
+
+    def handler(request):
+        seen_ua.append(request.headers.get("User-Agent", ""))
+        return httpx.Response(200, content=atom, request=request)
+
+    http = client(http_settings, handler)
+    try:
+        ArxivProvider(http, page_size=5).discover("protein", SearchFilters())
+    finally:
+        http.close()
+
+    assert seen_ua == ["researchlib/0.3 (mailto:researcher@example.org)"]
