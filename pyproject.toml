@@ -29,3 +29,8 @@ packages = ["src/researchlib"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.hatch.build.targets.wheel.force-include]
+"config/default.yaml" = "researchlib/defaults/default.yaml"
+"config/venues.yml" = "researchlib/defaults/venues.yml"
+"config/watchlists.yml" = "researchlib/defaults/watchlists.yml"

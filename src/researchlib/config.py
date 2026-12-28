@@ -71,7 +71,9 @@ def user_config_dir() -> Path:
 
 
 def repo_config_dir() -> Path:
-    return Path(__file__).resolve().parents[2] / "config"
+    package = Path(__file__).resolve().parent
+    bundled = package / "defaults"
+    return bundled if bundled.is_dir() else package.parents[1] / "config"
 
 
 def load_dotenv(path: Path | None = None) -> None:
@@ -94,10 +96,10 @@ def resolve_config_file(path: str | Path, *, base_dir: Path | None = None) -> Pa
     if target.is_absolute() or target.exists():
         return target
     candidates: list[Path] = []
-    if base_dir is not None:
+    repo_dir = repo_config_dir()
+    if base_dir is not None and base_dir.resolve() != repo_dir.resolve():
         candidates.extend([base_dir / target, base_dir / target.name])
     user_dir = user_config_dir()
-    repo_dir = repo_config_dir()
     candidates.extend([user_dir / target.name, repo_dir / target.name])
     for candidate in candidates:
         if candidate.exists():

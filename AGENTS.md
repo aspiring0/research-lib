@@ -12,40 +12,32 @@ The application searches scholarly APIs, normalizes/merges bibliographic records
 - **API etiquette:** use each provider's documented query syntax, pagination, date filters, rate limits, retry policy, and contact/API-key requirements. Prefer mocked responses in tests; keep opt-in live smoke tests small.
 - **Safety:** keep credentials in environment variables or an untracked `.env`; never log/return secrets. Never edit `.venv/`, `.git/`, or unrelated user files.
 
-## Architecture
+See [design and public contracts](docs/DESIGN.md) before changing the seven MCP tools,
+provider selection, ranking, output, installation or configuration discovery.
 
-- `src/researchlib/app.py`: core stateless application facade shared by MCP and CLI (no MCP SDK dependency).
-- `src/researchlib/mcp_server.py`: thin MCP stdio server registering the 7 public MCP tools over `app.py`.
-- `src/researchlib/cli.py`, `interactive.py`, & `formatting.py`: researcher-first Typer CLI (`text`, `markdown`, `bibtex`, `json`) and TTY interactive wizard (`questionary`) over `app.py`.
-- `src/researchlib/service.py`: multi-source search orchestration, source selection, date/author/venue/preprint filtering, and coverage reporting.
-- `src/researchlib/query.py`: provider-aware query compilation (`plain_query`, `plain_variants`, `arxiv_query`, `europe_pmc_query`).
-- `src/researchlib/providers/`: live provider adapters (OpenAlex, Europe PMC, PubMed, Crossref, arXiv, bioRxiv/medRxiv) and shared identifier/date utilities (`utils.py`).
-- `src/researchlib/merge.py`, `ranking.py`: conservative cross-ID deduplication (including `published_doi` preprint-to-journal linking and `citation_count` preservation) and local relevance ranking / explicit sorting.
-- `src/researchlib/details.py`: on-demand metadata/abstract lookup (OpenAlex + Europe PMC + Crossref for DOIs; PubMed for PMIDs; arXiv for arXiv IDs) with per-ID failure attribution and `compact_paper`.
-- `src/researchlib/related.py`: citation neighborhoods via OpenAlex for any supported identifier, with selectable `direction` and `sort` (`citations` or `recent`).
-- `src/researchlib/tracking.py`, `venues.py`, `watchlists.py`: live journal (OpenAlex batched multi-ISSN + Crossref supplement), preprint (arXiv + Europe PMC/bioRxiv/medRxiv), and explicit watchlist date-window tracking.
-- `src/researchlib/http.py`: request limits, retries, backoff, gzip-safe in-process TTL cache.
-- `config/`: local configuration (`default.yaml`), curated journal catalog (`venues.yml`), and explicit tracking presets (`watchlists.yml`); resolved across CWD, `~/.config/researchlib/`, and package defaults. Never confuse these with stored paper libraries.
-- `tests/`: offline unit/contract tests and real MCP-SDK + stdio integration tests.
+## Workflow
 
-## MCP public contract (v0.3.0)
+1. Inspect existing changes and read `docs/STATUS.md`. Check `docs/LESSONS.md` before non-trivial edits.
+2. Define observable acceptance criteria. For bugs, reproduce the failure first when feasible.
+3. Make the smallest correct change. Reuse local conventions and preserve unrelated work.
+4. Run focused checks as you go. Fix root causes and add regression tests for reproducible bugs.
+5. Run `./scripts/check` before claiming completion. Report observed results, skips and remaining uncertainty.
 
-Preserve these 7 orthogonal tools and argument behaviors unless an explicit request requires a change:
+## Judgment
 
-1. `search_papers(query=None, sources=None, scope="title_abstract", mode="quick", sort=None, limit=10, from_year=None, to_year=None, from_date=None, to_date=None, author=None, author_role="any", author_match="any", venue=None, include_preprints=True, output="compact")` — accepts `query`, `author` (names/ORCIDs/OpenAlex `A...` IDs, single or list), or both.
-2. `get_papers(identifiers, output="full")` — 1–15 DOI/PMID/OpenAlex/arXiv identifiers; returns verified metadata, available abstracts, and per-ID `invalid`/`not_found`/`unresolved`/`failures`.
-3. `get_related_papers(identifier, direction="both", sort="citations", limit=10, from_year=None, output="compact")` — outgoing references and/or incoming citations via OpenAlex for any supported identifier, ordered by `citations` or `recent`, preserving independent branch failures and `total`/`has_more`/`complete`.
-4. `track_venues(days=7, venues=None, query=None, scope="title_abstract", from_date=None, to_date=None, article_types="articles", limit=20, output="compact")` — resolves journal names via `venues.yml`, raw ISSNs, or OpenAlex `/sources`.
-5. `track_preprints(days=7, query=None, scope="title_abstract", sources=None, categories=None, from_date=None, to_date=None, limit=20, output="compact")`
-6. `track_watchlist(name, venues=None, scope=None, days=None, from_date=None, to_date=None, limit=None, output="compact")`
-7. `list_config(section="all")` — configured `venues` (shortcuts & ISSNs), `watchlists` (with explicit `venues` lists), and enabled `providers`.
+- Challenge assumptions with evidence. Separate observations from inferences.
+- Avoid speculative abstractions and dependencies. Plan when risk or uncertainty warrants it.
+- Proceed independently on reversible, in-scope decisions. Clarify ambiguity that affects correctness or scope.
+- Confirm before breaking public contracts, changing mathematical definitions, adding heavy dependencies or deleting user data, fixtures or test coverage.
+- Fail with actionable context. Write persistent files atomically where partial writes would corrupt state.
+- Never weaken tests to pass. Prefer tests and automated checks over new written rules.
+- Use concise English in the repository and commits. Match the user's language in chat.
 
-- `compact` **must not** include abstracts, raw provider payloads, or complete author lists, and omits `None` fields to conserve tokens. It preserves identifiable metadata (`id`, `title`, `first_author`, `journal`, `year`, `published_date`, `citation_count`, DOI/PMID/arXiv/OpenAlex IDs, URLs, `sources`, `score` where applicable, and `abstract_available`).
-- `full` retains detailed nested records and available abstracts.
-- Displayed `limit` is clamped to 1–100; `get_papers` accepts 1–15 identifiers.
-- Default search providers: `openalex`, `europe_pmc`, `pubmed`, `crossref`, `arxiv`. Default preprint sources: `arxiv`, `biorxiv`, `medrxiv`.
-- Scores are **relative ranking signals**, never calibrated probabilities of relevance. Citation counts must never implicitly boost `sort="relevance"` (only explicit `sort="citations"` orders by citation count).
-- Unified status reporting uses `status` (`ok`, `partial`, `error`, `not_found`, `invalid`), `has_more`, and `failures`.
+## Shared context
+
+- `docs/STATUS.md` — Replace only when handoff details change. Omit history recoverable from Git (≤ 50 lines).
+- `docs/DESIGN.md` — Keep current contracts, architecture and lasting decisions here. Keep temporary plans separate.
+- `docs/LESSONS.md` — Record recurring pitfalls as symptom → cause → rule. Remove once automated (≤ 80 lines).
 
 ## Engineering workflow
 

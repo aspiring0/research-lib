@@ -23,13 +23,32 @@ For reproducible systematic reviews, independently verify source records, DOI li
 
 ## Installation
 
-Python **3.11+** (Linux, macOS, etc.):
+On Linux or macOS, use Python **3.11+** with venv and pip support, Git and curl.
+[Review the installer](scripts/install.py) and run the same command to install or update from GitHub main.
+
+```sh
+curl -fsSL https://senmao.org/rlib.py | python3 -
+```
+
+From a checkout, `python3 scripts/install.py` runs the same installer. It always fetches main.
+It creates a fresh environment in `~/.local/share/researchlib/` and links both tools into
+`~/.local/bin/`. Unrelated commands are preserved. After restarting MCP clients you can
+remove the previous release directory printed on update. Keep personal settings in
+`~/.config/researchlib/`.
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+rlib doctor
+rlib watchlists
+```
+
+### Development from a checkout
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[test]'
-python -m pytest -q
+./scripts/check --strict
 ```
 
 ### Manage the website installation
@@ -93,13 +112,13 @@ Launch via stdio from an MCP client:
 rlib-mcp
 ```
 
-Example MCP host config:
+Use the absolute path printed by the installer or returned by `command -v rlib-mcp` in your MCP host config.
 
 ```json
 {
   "mcpServers": {
     "researchlib": {
-      "command": "/absolute/path/to/.venv/bin/rlib-mcp",
+      "command": "/absolute/path/to/.local/bin/rlib-mcp",
       "env": {
         "CONTACT_EMAIL": "you@example.org"
       }
