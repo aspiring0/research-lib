@@ -12,14 +12,49 @@ import urllib.request
 
 REPO = "https://github.com/smtian/research-lib.git"
 GET_PIP_URL = "https://bootstrap.pypa.io/get-pip.py"
-ROOT = Path.home() / ".local/share/researchlib"
-BIN = Path.home() / ".local/bin"
 TOOLS = ("rlib", "rlib-mcp")
 MIN_PYTHON = (3, 11)
 
 
+def _is_windows():
+    return os.name == "nt"
+
+
+def _default_root():
+    if _is_windows():
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "researchlib"
+    return Path.home() / ".local/share/researchlib"
+
+
+def _default_bin():
+    if _is_windows():
+        return _default_root() / "bin"
+    return Path.home() / ".local/bin"
+
+
+ROOT = _default_root()
+BIN = _default_bin()
+
+
+def _venv_bin_dir(release):
+    return release / ("Scripts" if _is_windows() else "bin")
+
+
+def _venv_python(release):
+    return _venv_bin_dir(release) / ("python.exe" if _is_windows() else "python")
+
+
+def _venv_tool(release, name):
+    return _venv_bin_dir(release) / (f"{name}.exe" if _is_windows() else name)
+
+
 def _os_hint(tool):
     system = platform.system().lower()
+    if system == "windows":
+        if tool == "git":
+            return "Install Git with: winget install Git.Git  (or https://git-scm.com/download/win)"
+        return "Install Python 3.12 or uv with: winget install Python.Python.3.12  (or: winget install astral-sh.uv)"
     if system == "darwin":
         if tool == "git":
             return "Install Git with: xcode-select --install"
@@ -45,13 +80,14 @@ def _os_hint(tool):
 
 
 def _find_uv():
+    uv_name = "uv.exe" if _is_windows() else "uv"
     candidates = [
         shutil.which("uv"),
-        str(Path.home() / ".local/bin/uv"),
-        str(Path.home() / ".cargo/bin/uv"),
+        str(Path.home() / ".local/bin" / uv_name),
+        str(Path.home() / ".cargo/bin" / uv_name),
     ]
     for path in candidates:
-        if path and os.access(path, os.X_OK):
+        if path and os.path.isfile(path) and (_is_windows() or os.access(path, os.X_OK)):
             return path
     return None
 
@@ -74,8 +110,10 @@ def _find_python311():
     if sys.version_info >= MIN_PYTHON and sys.executable:
         return sys.executable, (sys.version_info[0], sys.version_info[1])
 
-    names = ("python3.13", "python3.12", "python3.11", "python3")
-    extra_dirs = (
+    names = ("python3.13", "python3.12", "python3.11", "python3", "python") if _is_windows() else (
+        "python3.13", "python3.12", "python3.11", "python3"
+    )
+    extra_dirs = () if _is_windows() else (
         Path("/opt/homebrew/bin"),
         Path("/usr/local/bin"),
         Path.home() / ".pyenv/shims",
@@ -120,7 +158,7 @@ def _install_with_uv(uv, release, src):
         check=True,
     )
     subprocess.run(
-        [uv, "pip", "install", "--python", str(release / "bin/python"), "-e", str(src)],
+        [uv, "pip", "install", "--python", str(_venv_python(release)), "-e", str(src)],
         check=True,
     )
 
@@ -159,7 +197,7 @@ def _bootstrap_pip(venv_python, release):
 
 def _install_with_python(py, version, release, src):
     print(f"Creating environment with Python {version[0]}.{version[1]} ({py})...")
-    venv_python = release / "bin/python"
+    venv_python = _venv_python(release)
     used_host_pip = False
 
     venv_attempt = subprocess.run([py, "-m", "venv", str(release)])
@@ -191,9 +229,38 @@ def _install_with_python(py, version, release, src):
         )
 
 
+def _write_atomic_text(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\r\n" if _is_windows() else "\n") as handle:
+            handle.write(content)
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _windows_shim_content(release_name, tool):
+    return f'@echo off\n"%~dp0..\\{release_name}\\Scripts\\{tool}.exe" %*\n'
+
+
+def _is_managed_windows_shim(path, tool):
+    if not path.is_file() or path.is_symlink():
+        return False
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return f"\\Scripts\\{tool}.exe" in text
+
+
 def build(release):
     src = release / "src"
-    python = release / "bin/python"
+    python = _venv_python(release)
     subprocess.run(["git", "clone", "--depth=1", "--branch=main", REPO, str(src)], check=True)
 
     installed = False
@@ -217,36 +284,71 @@ def build(release):
 
     subprocess.run([str(python), "-I", "-c", "import researchlib.mcp_server"], check=True)
     for tool in TOOLS:
-        if not os.access(release / "bin" / tool, os.X_OK):
+        tool_path = _venv_tool(release, tool)
+        if not tool_path.is_file() or (not _is_windows() and not os.access(tool_path, os.X_OK)):
             sys.exit(f"Missing executable: {tool}")
     subprocess.run(
-        [str(release / "bin/rlib"), "--help"],
+        [str(_venv_tool(release, "rlib")), "--help"],
         cwd=str(release),
         stdout=subprocess.DEVNULL,
         check=True,
     )
 
 
-def install():
-    if os.name != "posix":
-        sys.exit("ResearchLib installer currently supports Linux and macOS (POSIX).")
-    if hasattr(os, "geteuid") and os.geteuid() == 0 and os.environ.get("SUDO_USER") and not os.environ.get("RESEARCHLIB_ALLOW_ROOT"):
-        sys.exit(
-            "Do not run the ResearchLib installer with sudo.\n"
-            "Run as your normal user: curl -fsSL https://senmao.org/rlib.py | python3 -"
+def _install_windows():
+    current_file = ROOT / "current.txt"
+    if ROOT.is_symlink() or (current_file.exists() and (current_file.is_symlink() or not current_file.is_file())):
+        sys.exit(f"Unexpected installation path: {ROOT}")
+    previous = None
+    if current_file.is_file():
+        prev_name = current_file.read_text(encoding="utf-8").strip()
+        if prev_name:
+            candidate = ROOT / prev_name
+            if candidate.parent != ROOT or not candidate.name.startswith("release-"):
+                sys.exit(f"Unrelated release pointer: {current_file}")
+            previous = candidate
+
+    shims = {tool: BIN / f"{tool}.cmd" for tool in TOOLS}
+    for tool, shim in shims.items():
+        if shim.exists() or shim.is_symlink():
+            if not _is_managed_windows_shim(shim, tool):
+                sys.exit(f"Refusing to overwrite {shim}")
+
+    ROOT.mkdir(parents=True, exist_ok=True)
+    BIN.mkdir(parents=True, exist_ok=True)
+    release = Path(tempfile.mkdtemp(prefix="release-", dir=str(ROOT)))
+    created = []
+    try:
+        build(release)
+        for tool, shim in shims.items():
+            existed = shim.exists()
+            _write_atomic_text(shim, _windows_shim_content(release.name, tool))
+            if not existed:
+                created.append(shim)
+        _write_atomic_text(current_file, release.name + "\n")
+    except BaseException:
+        for shim in created:
+            shim.unlink(missing_ok=True)
+        shutil.rmtree(release, ignore_errors=True)
+        raise
+
+    print(f"Installed {shims['rlib']} and {shims['rlib-mcp']}")
+    found_rlib = shutil.which("rlib")
+    if not found_rlib or Path(found_rlib).resolve() != shims["rlib"].resolve():
+        print("Add to PATH (PowerShell, then open a new terminal):")
+        print(
+            f'  [Environment]::SetEnvironmentVariable("Path", '
+            f'[Environment]::GetEnvironmentVariable("Path", "User") + ";{BIN}", "User")'
         )
-    if not shutil.which("git"):
-        sys.exit("Git is required to install ResearchLib.\n" + _os_hint("git"))
+    print("Next steps:")
+    print("  1. Configure free API keys (recommended):   rlib setup")
+    print("  2. Connect Claude / Codex / Antigravity:    rlib mcp install")
+    print("  3. Verify setup or launch interactive CLI:  rlib doctor  |  rlib")
+    if previous:
+        print(f"After restarting MCP clients, you can remove the old environment: {previous}")
 
-    # Fail fast before cloning or creating directories if neither uv nor Python 3.11+ exists.
-    if not _find_uv():
-        py, _ = _find_python311()
-        if not py:
-            sys.exit(
-                "ResearchLib requires Python 3.11+ (or uv), which was not found.\n"
-                + _os_hint("python")
-            )
 
+def _install_posix():
     current = ROOT / "current"
     if ROOT.is_symlink() or (current.exists() and not current.is_symlink()):
         sys.exit(f"Unexpected installation path: {ROOT}")
@@ -288,6 +390,32 @@ def install():
     print("  3. Verify setup or launch interactive CLI:  rlib doctor  |  rlib")
     if previous:
         print(f"After restarting MCP clients, you can remove the old environment: {previous}")
+
+
+def install():
+    if os.name not in ("posix", "nt"):
+        sys.exit("ResearchLib installer currently supports Linux, macOS, and Windows.")
+    if hasattr(os, "geteuid") and os.geteuid() == 0 and os.environ.get("SUDO_USER") and not os.environ.get("RESEARCHLIB_ALLOW_ROOT"):
+        sys.exit(
+            "Do not run the ResearchLib installer with sudo.\n"
+            "Run as your normal user: curl -fsSL https://senmao.org/rlib.py | python3 -"
+        )
+    if not shutil.which("git"):
+        sys.exit("Git is required to install ResearchLib.\n" + _os_hint("git"))
+
+    # Fail fast before cloning or creating directories if neither uv nor Python 3.11+ exists.
+    if not _find_uv():
+        py, _ = _find_python311()
+        if not py:
+            sys.exit(
+                "ResearchLib requires Python 3.11+ (or uv), which was not found.\n"
+                + _os_hint("python")
+            )
+
+    if _is_windows():
+        _install_windows()
+    else:
+        _install_posix()
 
 
 if __name__ == "__main__":

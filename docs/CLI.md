@@ -151,6 +151,9 @@ rlib watchlists                  # list active tracking presets
 # Install or update from GitHub main (Linux / macOS, no sudo)
 curl -fsSL https://senmao.org/rlib.py | python3 -
 
+# Install or update on Windows (PowerShell, no admin needed)
+curl.exe -fsSL https://senmao.org/rlib.py | py -
+
 # Self-maintenance commands
 rlib --version
 rlib update

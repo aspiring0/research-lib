@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tomllib
 from pathlib import Path
 
@@ -37,12 +38,12 @@ def test_json_client_install_preserves_other_servers_and_uninstalls_cleanly(tmp_
     dry = mcp_clients.install_client("agy", str(fake_bin), dry_run=True, home=tmp_path)
     assert dry["client"] == "antigravity"
     assert dry["action"] == "would_install"
-    assert "researchlib" not in json.loads(agy_cfg.read_text())["mcpServers"]
+    assert "researchlib" not in json.loads(agy_cfg.read_text(encoding="utf-8"))["mcpServers"]
 
     # Real install preserves unrelated keys and servers
     res = mcp_clients.install_client("agy", str(fake_bin), home=tmp_path)
     assert res["action"] == "installed"
-    saved = json.loads(agy_cfg.read_text())
+    saved = json.loads(agy_cfg.read_text(encoding="utf-8"))
     assert saved["theme"] == "dark"
     assert saved["mcpServers"]["other_tool"] == {"command": "/usr/local/bin/other"}
     assert saved["mcpServers"]["researchlib"] == {"command": str(fake_bin)}
@@ -55,7 +56,7 @@ def test_json_client_install_preserves_other_servers_and_uninstalls_cleanly(tmp_
     # Uninstall removes only researchlib
     rm = mcp_clients.uninstall_client("agy", home=tmp_path)
     assert rm["action"] == "removed"
-    after = json.loads(agy_cfg.read_text())
+    after = json.loads(agy_cfg.read_text(encoding="utf-8"))
     assert after["theme"] == "dark"
     assert "other_tool" in after["mcpServers"]
     assert "researchlib" not in after["mcpServers"]
@@ -105,16 +106,21 @@ def test_codex_toml_install_update_and_uninstall_preserves_comments(tmp_path: Pa
 def test_claude_desktop_platform_paths(tmp_path: Path):
     mac_path = mcp_clients.client_config_path("claude-desktop", home=tmp_path, platform="darwin")
     linux_path = mcp_clients.client_config_path("claude-desktop", home=tmp_path, platform="linux")
+    win_path = mcp_clients.client_config_path("claude-desktop", home=tmp_path, platform="win32")
     assert mac_path == tmp_path / "Library/Application Support/Claude/claude_desktop_config.json"
     assert linux_path == tmp_path / ".config/Claude/claude_desktop_config.json"
+    assert win_path == tmp_path / "AppData/Roaming/Claude/claude_desktop_config.json"
 
 
 def test_cli_mcp_subcommands(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("HOME", str(tmp_path))
-    fake_bin = tmp_path / ".local" / "bin" / "rlib-mcp"
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    exe_name = "rlib-mcp.exe" if os.name == "nt" else "rlib-mcp"
+    fake_bin = tmp_path / ".local" / "bin" / exe_name
     fake_bin.parent.mkdir(parents=True, exist_ok=True)
     fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
-    fake_bin.chmod(0o755)
+    if os.name == "posix":
+        fake_bin.chmod(0o755)
 
     # config
     cfg = runner.invoke(cli.app, ["mcp", "config", "codex"])

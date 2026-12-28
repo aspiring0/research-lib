@@ -28,7 +28,11 @@
 - Live anonymous verification confirmed `rlib doctor` guidance, Crossref `sort=recent` (`status=ok`,
   252 candidates), `track_venues` (zero 400s), and 5-source Boolean search (`26.1s`, `status=ok`,
   181 candidates). Crossref remains slower without `CONTACT_EMAIL` in its polite pool.
-- Installer (`scripts/install.py`) supports `uv`, Python 3.11+ auto-discovery,
-  Debian/Ubuntu `venv --without-pip` + PyPA `get-pip.py` fallback, and sudo-root guard;
-  `senmao_org/public/rlib.py` is now a permanent thin bootstrapper fetching GitHub `main`.
+- Installer (`scripts/install.py`) and `maintenance.py` support Linux, macOS, and Windows
+  (POSIX symlinks; Windows `%LOCALAPPDATA%\researchlib` + atomic `.cmd` shims & `current.txt`,
+  no admin/symlinks needed); `senmao_org/public/rlib.py` fetches GitHub `main`.
+- Cross-platform CI (`.github/workflows/ci.yml`) runs `python scripts/check --strict` across
+  `ubuntu-latest`, `macos-latest`, and `windows-latest` (Python 3.11/3.12 + Ubuntu 3.13);
+  explicit UTF-8 reads, Windows `rlib-mcp.exe` / Claude Desktop path resolution, and
+  cross-platform tests verified locally (180 passed, 0 skipped).
 - Release `v0.4.0` prepared and verified.

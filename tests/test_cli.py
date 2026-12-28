@@ -488,7 +488,7 @@ def test_offline_watchlist_preview_user_override(tmp_path, monkeypatch):
     monkeypatch.delenv("RESEARCHLIB_CONFIG", raising=False)
     monkeypatch.setenv("RESEARCHLIB_CONFIG_DIR", str(tmp_path))
     path = tmp_path / "watchlists.yml"
-    path.write_text("watchlists:\n  mine: {name: Mine, venues: [Nature], query: stars, days: 3}\n")
+    path.write_text("watchlists:\n  mine: {name: Mine, venues: [Nature], query: stars, days: 3}\n", encoding="utf-8")
     with patch.object(facade, "_shared_http", side_effect=AssertionError):
         result = runner.invoke(cli.app, ["watch", "mine", "--preview", "--to-date", "2026-01-04", "-f", "json"])
         assert result.exit_code == 0, result.output
@@ -499,7 +499,7 @@ def test_offline_watchlist_preview_user_override(tmp_path, monkeypatch):
         assert plan["journal_sources"] == ["openalex", "crossref"]
         for field, hint in [("venues: [Natre]", "Nature"), ("venuse: []", "unknown fields"),
                             ("venues: [1367-4812]", "valid ISSN"), ("preprint_sources: [typo]", "arxiv")]:
-            path.write_text("watchlists:\n  mine: {name: Mine, " + field + "}\n")
+            path.write_text("watchlists:\n  mine: {name: Mine, " + field + "}\n", encoding="utf-8")
             result = runner.invoke(cli.app, ["track", "watchlist", "mine", "--preview"])
             assert result.exit_code == 2
             assert "watchlists.yml" in result.output and hint in result.output, result.output
@@ -525,8 +525,9 @@ def test_setup_command_saves_env_atomically_and_never_prints_secrets(tmp_path, m
     assert "ncbi_secret_888" not in res.output
     assert "OPENALEX_API_KEY=set" in res.output
     assert os.getenv("OPENALEX_API_KEY") == "oa_secret_999"
-    mode = stat.S_IMODE(env_file.stat().st_mode)
-    assert mode == 0o600
+    if os.name == "posix":
+        mode = stat.S_IMODE(env_file.stat().st_mode)
+        assert mode == 0o600
     text = env_file.read_text(encoding="utf-8")
     assert "CUSTOM_VAR=keep_me" in text
     assert "OPENALEX_API_KEY=oa_secret_999" in text

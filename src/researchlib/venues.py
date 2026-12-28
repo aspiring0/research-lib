@@ -77,7 +77,7 @@ def load_venues(path: str | Path) -> dict[str, Venue]:
     target = Path(path)
     if not target.exists():
         return {}
-    data = yaml.safe_load(target.read_text()) or {}
+    data = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
     return {
         slug: Venue(slug=slug, **values)
         for slug, values in (data.get("venues") or {}).items()

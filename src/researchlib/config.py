@@ -286,7 +286,7 @@ def load_dotenv(path: Path | None = None) -> None:
     for candidate in candidates:
         if not candidate.exists():
             continue
-        for raw_line in candidate.read_text().splitlines():
+        for raw_line in candidate.read_text(encoding="utf-8").splitlines():
             line = raw_line.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
@@ -334,7 +334,7 @@ def _discover_main_config(path: Path | None = None) -> Path | None:
 def load_settings(path: Path | None = None) -> Settings:
     load_dotenv()
     config_path = _discover_main_config(path)
-    data: dict[str, Any] = yaml.safe_load(config_path.read_text()) if config_path and config_path.exists() else {}
+    data: dict[str, Any] = yaml.safe_load(config_path.read_text(encoding="utf-8")) if config_path and config_path.exists() else {}
     raw = data or {}
     # Ensure all known providers have explicit defaults when a partial providers dict is supplied.
     providers_data = dict(raw.get("providers") or {})

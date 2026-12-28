@@ -99,6 +99,11 @@ def client_config_path(client: str, *, home: Path | None = None, platform: str |
     if cid == "claude-desktop":
         if plat == "darwin":
             return base / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
+        if plat == "win32":
+            appdata = os.getenv("APPDATA")
+            if appdata and home is None:
+                return Path(appdata) / "Claude" / "claude_desktop_config.json"
+            return base / "AppData" / "Roaming" / "Claude" / "claude_desktop_config.json"
         return base / ".config" / "Claude" / "claude_desktop_config.json"
     raise ValueError(f"unsupported client: {cid}")
 
@@ -106,9 +111,25 @@ def client_config_path(client: str, *, home: Path | None = None, platform: str |
 def resolve_mcp_command(*, home: Path | None = None) -> str:
     """Resolve the absolute path to `rlib-mcp` for client MCP configs."""
     base = (home or Path.home()).expanduser()
+    exe_dir = Path(sys.executable).resolve().parent
+    if os.name == "nt":
+        candidates: list[Path] = [
+            base / ".local" / "bin" / "rlib-mcp.exe",
+            base / ".local" / "bin" / "rlib-mcp",
+            exe_dir / "rlib-mcp.exe",
+            exe_dir / "Scripts" / "rlib-mcp.exe",
+        ]
+        found_on_path = shutil.which("rlib-mcp")
+        if found_on_path:
+            candidates.append(Path(found_on_path))
+        for path in candidates:
+            if path.is_file():
+                return str(path)
+        return str(exe_dir / "rlib-mcp.exe")
+
     candidates = [
         base / ".local" / "bin" / "rlib-mcp",
-        Path(sys.executable).resolve().parent / "rlib-mcp",
+        exe_dir / "rlib-mcp",
     ]
     found_on_path = shutil.which("rlib-mcp")
     if found_on_path:

@@ -1,5 +1,6 @@
 import asyncio
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -73,9 +74,23 @@ def test_related_papers_real_sdk_mocked_openalex(monkeypatch, http_settings):
         http.close()
 
 
+def _find_rlib_mcp_entrypoint() -> Path | None:
+    exe_dir = Path(sys.executable).parent
+    candidates = (
+        [exe_dir / "rlib-mcp.exe", exe_dir / "Scripts" / "rlib-mcp.exe", exe_dir / "rlib-mcp"]
+        if os.name == "nt"
+        else [exe_dir / "rlib-mcp"]
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    found = shutil.which("rlib-mcp")
+    return Path(found) if found else None
+
+
 def test_console_entrypoint_stdio_all_seven_tools_without_external_apis():
-    entrypoint = Path(sys.executable).parent / "rlib-mcp"
-    if not entrypoint.exists():
+    entrypoint = _find_rlib_mcp_entrypoint()
+    if entrypoint is None:
         pytest.skip("Installed rlib-mcp entrypoint unavailable; stdio launch unverified")
 
     async def run():

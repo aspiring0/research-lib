@@ -31,7 +31,7 @@ def load_watchlists(path: str | Path) -> dict[str, Watchlist]:
     target = Path(path)
     if not target.exists():
         return {}
-    data = yaml.safe_load(target.read_text()) or {}
+    data = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
     return {
         slug: Watchlist(slug=slug, **values)
         for slug, values in (data.get("watchlists") or {}).items()
@@ -41,7 +41,7 @@ def load_watchlists(path: str | Path) -> dict[str, Watchlist]:
 def load_preview_preset(path: Path, slug: str) -> Watchlist:
     """Check the selected preset strictly without changing live config compatibility."""
     try:
-        data = yaml.safe_load(path.read_text())
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or set(data) != {"watchlists"} or not isinstance(data["watchlists"], dict):
             raise ValueError("expected a single watchlists mapping")
         presets = data["watchlists"]

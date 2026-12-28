@@ -1,6 +1,7 @@
 """Offline tests for the standalone scripts/install.py installer."""
 
 import ast
+from contextlib import nullcontext
 import importlib.util
 import io
 import os
@@ -25,14 +26,24 @@ def _load_installer():
     return module
 
 
+def _non_root_ctx():
+    if hasattr(os, "geteuid"):
+        return patch.object(os, "geteuid", return_value=1000)
+    return nullcontext()
+
+
 class InstallerTests(unittest.TestCase):
     def setUp(self):
         self.installer = _load_installer()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
-        self.root = self.home / ".local/share/researchlib"
-        self.bin = self.home / ".local/bin"
+        if os.name == "nt":
+            self.root = self.home / "AppData/Local/researchlib"
+            self.bin = self.root / "bin"
+        else:
+            self.root = self.home / ".local/share/researchlib"
+            self.bin = self.home / ".local/bin"
 
     def test_installer_python38_syntax_and_stdlib_only(self):
         source = INSTALLER_PATH.read_text(encoding="utf-8")
@@ -52,6 +63,7 @@ class InstallerTests(unittest.TestCase):
                 self.assertIsInstance(node.value, ast.Name)
                 self.assertEqual(node.value.id, "os")
 
+    @unittest.skipUnless(os.name == "posix", "sudo root guard is POSIX-only")
     def test_rejects_sudo_root(self):
         with (
             patch.object(os, "geteuid", return_value=0),
@@ -63,7 +75,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_missing_git_gives_actionable_hint(self):
         with (
-            patch.object(os, "geteuid", return_value=1000),
+            _non_root_ctx(),
             patch.object(self.installer.shutil, "which", return_value=None),
         ):
             with self.assertRaises(SystemExit) as ctx:
@@ -73,7 +85,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_missing_python311_and_uv_fails_fast_with_hint(self):
         with (
-            patch.object(os, "geteuid", return_value=1000),
+            _non_root_ctx(),
             patch.object(self.installer.shutil, "which", side_effect=lambda name: "/usr/bin/git" if name == "git" else None),
             patch.object(self.installer, "_find_uv", return_value=None),
             patch.object(self.installer, "_find_python311", return_value=(None, None)),
@@ -101,20 +113,22 @@ class InstallerTests(unittest.TestCase):
         src = release / "src"
         src.mkdir(parents=True)
         calls = []
+        bin_dir = self.installer._venv_bin_dir(release)
+        venv_python = self.installer._venv_python(release)
 
         def fake_run(cmd, **kwargs):
             calls.append(list(cmd))
             if cmd[:3] == ["/usr/bin/python3", "-m", "venv"] and "--without-pip" not in cmd:
                 # Simulate Debian/Ubuntu missing ensurepip creating partial bin dir then failing
-                (release / "bin").mkdir(exist_ok=True)
+                bin_dir.mkdir(exist_ok=True)
                 (release / "partial_marker").touch()
                 return subprocess.CompletedProcess(cmd, 1)
             if cmd[:4] == ["/usr/bin/python3", "-m", "venv", "--without-pip"]:
                 # Partial files must have been cleaned before --without-pip
                 self.assertFalse((release / "partial_marker").exists())
                 self.assertTrue(src.is_dir())
-                (release / "bin").mkdir(exist_ok=True)
-                (release / "bin/python").touch()
+                bin_dir.mkdir(exist_ok=True)
+                venv_python.touch()
                 (release / "pyvenv.cfg").touch()
                 return subprocess.CompletedProcess(cmd, 0)
             if len(cmd) >= 2 and cmd[1].endswith(".get-pip.py"):
@@ -139,13 +153,14 @@ class InstallerTests(unittest.TestCase):
         # Final pip install -e src ran inside the venv
         self.assertEqual(
             calls[-1],
-            [str(release / "bin/python"), "-m", "pip", "install", "--no-input", "-e", str(src)],
+            [str(venv_python), "-m", "pip", "install", "--no-input", "-e", str(src)],
         )
 
     def test_uv_path_and_fallback_to_venv_on_uv_failure(self):
         release = self.home / "release-uv"
         release.mkdir(parents=True)
         calls = []
+        bin_dir = self.installer._venv_bin_dir(release)
 
         def fake_run(cmd, **kwargs):
             calls.append(list(cmd))
@@ -157,11 +172,15 @@ class InstallerTests(unittest.TestCase):
                 raise subprocess.CalledProcessError(1, cmd)
             if cmd[:3] == ["/usr/bin/python3", "-m", "venv"]:
                 self.assertFalse((release / "uv_partial").exists())
-                (release / "bin").mkdir(exist_ok=True)
-                for name in ("python", "rlib", "rlib-mcp"):
-                    p = release / "bin" / name
+                bin_dir.mkdir(exist_ok=True)
+                for p in (
+                    self.installer._venv_python(release),
+                    self.installer._venv_tool(release, "rlib"),
+                    self.installer._venv_tool(release, "rlib-mcp"),
+                ):
                     p.touch()
-                    p.chmod(p.stat().st_mode | stat.S_IXUSR)
+                    if os.name == "posix":
+                        p.chmod(p.stat().st_mode | stat.S_IXUSR)
                 (release / "pyvenv.cfg").touch()
                 return subprocess.CompletedProcess(cmd, 0)
             return subprocess.CompletedProcess(cmd, 0)
@@ -180,15 +199,24 @@ class InstallerTests(unittest.TestCase):
         self.root.mkdir(parents=True)
         self.bin.mkdir(parents=True)
         old = self.root / "release-old"
-        (old / "bin").mkdir(parents=True)
-        (self.root / "current").symlink_to(old)
-        for name in ("rlib", "rlib-mcp"):
-            (self.bin / name).symlink_to(self.root / "current/bin" / name)
+        if os.name == "nt":
+            (old / "Scripts").mkdir(parents=True)
+            (self.root / "current.txt").write_text(old.name + "\n", encoding="utf-8")
+            for name in ("rlib", "rlib-mcp"):
+                (self.bin / f"{name}.cmd").write_text(
+                    self.installer._windows_shim_content(old.name, name),
+                    encoding="utf-8",
+                )
+        else:
+            (old / "bin").mkdir(parents=True)
+            (self.root / "current").symlink_to(old)
+            for name in ("rlib", "rlib-mcp"):
+                (self.bin / name).symlink_to(self.root / "current/bin" / name)
 
         with (
             patch.object(self.installer, "ROOT", self.root),
             patch.object(self.installer, "BIN", self.bin),
-            patch.object(os, "geteuid", return_value=1000),
+            _non_root_ctx(),
             patch.object(self.installer.shutil, "which", return_value="/usr/bin/git"),
             patch.object(self.installer, "_find_uv", return_value=None),
             patch.object(self.installer, "_find_python311", return_value=("/usr/bin/python3", (3, 12))),
@@ -197,8 +225,11 @@ class InstallerTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.installer.install()
 
-        # Previous release and symlinks stay intact; failed temp dir is gone
-        self.assertEqual(Path(os.readlink(str(self.root / "current"))), old)
+        # Previous release and shims/symlinks stay intact; failed temp dir is gone
+        if os.name == "nt":
+            self.assertEqual((self.root / "current.txt").read_text(encoding="utf-8").strip(), old.name)
+        else:
+            self.assertEqual(Path(os.readlink(str(self.root / "current"))), old)
         releases = list(self.root.glob("release-*"))
         self.assertEqual(releases, [old])
 
@@ -207,12 +238,14 @@ class InstallerTests(unittest.TestCase):
         self.bin.mkdir(parents=True)
 
         def fake_build(release):
-            (release / "bin").mkdir(parents=True)
+            bin_dir = self.installer._venv_bin_dir(release)
+            bin_dir.mkdir(parents=True)
             (release / "pyvenv.cfg").touch()
             for tool in ("rlib", "rlib-mcp"):
-                p = release / "bin" / tool
+                p = self.installer._venv_tool(release, tool)
                 p.touch()
-                p.chmod(p.stat().st_mode | stat.S_IXUSR)
+                if os.name == "posix":
+                    p.chmod(p.stat().st_mode | stat.S_IXUSR)
             src = release / "src"
             subprocess.run(["git", "init", "-q", "-b", "main", str(src)], check=True)
             git = ["git", "-C", str(src)]
@@ -226,7 +259,7 @@ class InstallerTests(unittest.TestCase):
         with (
             patch.object(self.installer, "ROOT", self.root),
             patch.object(self.installer, "BIN", self.bin),
-            patch.object(os, "geteuid", return_value=1000),
+            _non_root_ctx(),
             patch.object(self.installer.shutil, "which", return_value="/usr/bin/git"),
             patch.object(self.installer, "_find_uv", return_value=None),
             patch.object(self.installer, "_find_python311", return_value=("/usr/bin/python3", (3, 12))),
@@ -235,5 +268,57 @@ class InstallerTests(unittest.TestCase):
         ):
             self.installer.install()
 
-        active = Path(os.readlink(str(self.root / "current")))
+        if os.name == "nt":
+            active = self.root / (self.root / "current.txt").read_text(encoding="utf-8").strip()
+            for tool in ("rlib", "rlib-mcp"):
+                shim = self.bin / f"{tool}.cmd"
+                self.assertTrue(shim.is_file())
+                self.assertIn(f"\\{active.name}\\Scripts\\{tool}.exe", shim.read_text(encoding="utf-8"))
+        else:
+            active = Path(os.readlink(str(self.root / "current")))
         maintenance._check_release(active)
+
+    def test_windows_shim_install_rollback_and_safety_on_any_os(self):
+        """Exercise the Windows shim/pointer installer path even on Linux/macOS CI."""
+        win_root = self.home / "win_local" / "researchlib"
+        win_bin = win_root / "bin"
+
+        def fake_build(release):
+            scripts = release / "Scripts"
+            scripts.mkdir(parents=True)
+            (release / "pyvenv.cfg").touch()
+            (scripts / "rlib.exe").touch()
+            (scripts / "rlib-mcp.exe").touch()
+            src = release / "src"
+            subprocess.run(["git", "init", "-q", "-b", "main", str(src)], check=True)
+            git = ["git", "-C", str(src)]
+            subprocess.run([*git, "remote", "add", "origin", self.installer.REPO], check=True)
+            subprocess.run(
+                [*git, "-c", "user.name=Test", "-c", "user.email=t@example.org", "commit", "--allow-empty", "-qm", "init"],
+                check=True,
+            )
+            subprocess.run([*git, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+
+        with (
+            patch.object(self.installer, "_is_windows", return_value=True),
+            patch.object(maintenance, "_is_windows", return_value=True),
+            patch.object(self.installer, "ROOT", win_root),
+            patch.object(self.installer, "BIN", win_bin),
+            _non_root_ctx(),
+            patch.object(self.installer.shutil, "which", return_value="git"),
+            patch.object(self.installer, "_find_uv", return_value=None),
+            patch.object(self.installer, "_find_python311", return_value=("python", (3, 12))),
+            patch.object(self.installer, "build", side_effect=fake_build),
+            patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull}, clear=False),
+        ):
+            self.installer.install()
+            active_name = (win_root / "current.txt").read_text(encoding="utf-8").strip()
+            active = win_root / active_name
+            maintenance._check_release(active)
+            self.assertIn(f"\\{active_name}\\Scripts\\rlib.exe", (win_bin / "rlib.cmd").read_text(encoding="utf-8"))
+
+            # Refuses to overwrite an unrelated user .cmd file
+            (win_bin / "rlib.cmd").write_text("@echo off\necho user tool\n", encoding="utf-8")
+            with self.assertRaises(SystemExit) as ctx:
+                self.installer.install()
+            self.assertIn("Refusing to overwrite", str(ctx.exception))

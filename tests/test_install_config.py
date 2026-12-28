@@ -15,7 +15,7 @@ from researchlib import config
 class InstalledDefaults(unittest.TestCase):
     def test_wheel_layout_and_user_override(self):
         root = Path(__file__).resolve().parents[1]
-        manifest = tomllib.loads((root / "pyproject.toml").read_text())
+        manifest = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
         files = manifest["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -36,5 +36,5 @@ class InstalledDefaults(unittest.TestCase):
                 self.assertTrue(settings.tracking.venues_file.is_file())
                 self.assertTrue(settings.tracking.watchlists_file.is_file())
                 override = user / "venues.yml"
-                override.write_text("venues: {}")
+                override.write_text("venues: {}", encoding="utf-8")
                 self.assertEqual(config.load_settings().tracking.venues_file, override)

@@ -22,6 +22,9 @@ Search **OpenAlex, Europe PMC, PubMed, Crossref, and arXiv** in parallel, dedupl
 # 1. Install (Linux / macOS — uses uv or Python 3.11+, no sudo)
 curl -fsSL https://senmao.org/rlib.py | python3 -
 
+# Windows (PowerShell — uses uv or Python 3.11+, no admin needed)
+curl.exe -fsSL https://senmao.org/rlib.py | py -
+
 # 2. Configure free API keys & contact email (avoids anonymous rate limits & slow pools)
 rlib setup
 

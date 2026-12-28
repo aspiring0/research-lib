@@ -40,13 +40,15 @@ Preserve these 7 orthogonal tools and argument behaviors unless an explicit requ
 
 ## Installation contract
 
-On macOS and Linux, the Python 3.8+-compatible installer runs without `sudo`, checks Git, and
-uses `uv` when available or discovers Python 3.11+ (falling back to `venv --without-pip` + PyPA
-`get-pip.py` or `virtualenv` when `ensurepip` is absent) to install GitHub main into a fresh
-user-owned release. The installer checks the CLI and imports the MCP server before switching
-the shared current link. Both commands must resolve to the same release. Existing unrelated
-commands abort installation. Failed builds leave the previous release active. Running clients
-may still need old environments, so cleanup is manual.
+On macOS, Linux, and Windows, the Python 3.8+-compatible installer runs without `sudo`/admin,
+checks Git, and uses `uv` when available or discovers Python 3.11+ (falling back to
+`venv --without-pip` + PyPA `get-pip.py` or `virtualenv` when `ensurepip` is absent) to
+install GitHub main into a fresh user-owned release. The installer checks the CLI and imports
+the MCP server before activating the release (via symlinks on POSIX under `~/.local/bin` and
+atomic `.cmd` shims + `current.txt` under `%LOCALAPPDATA%\researchlib\bin` on Windows). Both
+commands must resolve to the same release. Existing unrelated commands abort installation.
+Failed builds leave the previous release active. Running clients may still need old
+environments, so cleanup is manual.
 
 `senmao.org/rlib.py` is a permanent thin bootstrapper that fetches and executes
 `scripts/install.py` from GitHub `main` (single source of truth; no manual file sync
