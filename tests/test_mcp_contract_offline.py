@@ -33,6 +33,7 @@ EXPECTED_TOOLS = {
     "track_venues",
     "track_preprints",
     "track_watchlist",
+    "manage_watchlist",
     "list_config",
 }
 
@@ -126,7 +127,7 @@ def track_result(search_result):
 
 def test_exact_tool_registration_contract(server_module):
     assert set(server_module.mcp.registered) == EXPECTED_TOOLS
-    assert len(server_module.mcp.registered) == 7
+    assert len(server_module.mcp.registered) == 8
 
 
 def test_default_compact_search_excludes_abstract_and_nulls(server_module, search_result):
@@ -261,3 +262,31 @@ def test_list_config_and_watchlist_validation(server_module):
     assert "biorxiv" in cfg["preprint_sources"]
     err = server_module.track_watchlist("nonexistent-watchlist")
     assert "unknown watchlist" in err["error"]
+
+
+def test_manage_watchlist_mcp_contract(server_module, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("RESEARCHLIB_CONFIG", raising=False)
+    monkeypatch.setenv("RESEARCHLIB_CONFIG_DIR", str(tmp_path / "cfg"))
+
+    created = server_module.manage_watchlist(
+        action="save",
+        slug="rna-folding",
+        name="RNA Folding",
+        venues=["Nature"],
+        preprint_sources=["biorxiv"],
+        query='"RNA folding"',
+        days=10,
+    )
+    assert created["status"] == "ok" and created["action"] == "created"
+
+    conflict = server_module.manage_watchlist(action="save", slug="rna-folding", venues=["Science"])
+    assert conflict["status"] == "conflict" and conflict["exists"] is True
+
+    updated = server_module.manage_watchlist(
+        action="save", slug="rna-folding", venues=["Science"], overwrite=True
+    )
+    assert updated["status"] == "ok" and updated["action"] == "updated"
+
+    deleted = server_module.manage_watchlist(action="delete", slug="rna-folding")
+    assert deleted["status"] == "ok" and deleted["action"] == "deleted"

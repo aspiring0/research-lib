@@ -20,6 +20,7 @@ EXPECTED_TOOLS = {
     "track_venues",
     "track_preprints",
     "track_watchlist",
+    "manage_watchlist",
     "list_config",
 }
 
@@ -88,7 +89,7 @@ def _find_rlib_mcp_entrypoint() -> Path | None:
     return Path(found) if found else None
 
 
-def test_console_entrypoint_stdio_all_seven_tools_without_external_apis():
+def test_console_entrypoint_stdio_all_eight_tools_without_external_apis(tmp_path):
     entrypoint = _find_rlib_mcp_entrypoint()
     if entrypoint is None:
         pytest.skip("Installed rlib-mcp entrypoint unavailable; stdio launch unverified")
@@ -97,7 +98,11 @@ def test_console_entrypoint_stdio_all_seven_tools_without_external_apis():
         params = StdioServerParameters(
             command=str(entrypoint),
             cwd=Path(__file__).resolve().parents[1],
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            env={
+                **os.environ,
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "RESEARCHLIB_CONFIG_DIR": str(tmp_path / "mcp-cfg"),
+            },
         )
         async with Client(params) as client:
             calls = {
@@ -107,6 +112,7 @@ def test_console_entrypoint_stdio_all_seven_tools_without_external_apis():
                 "track_venues": {"from_date": "invalid-date"},
                 "track_preprints": {"sources": ["invalid-source"]},
                 "track_watchlist": {"name": "invalid-watchlist"},
+                "manage_watchlist": {"action": "save", "slug": "bad slug!"},
                 "list_config": {},
             }
             listing = await client.list_tools()
@@ -115,8 +121,24 @@ def test_console_entrypoint_stdio_all_seven_tools_without_external_apis():
                 response = await client.call_tool(name, arguments)
                 assert not response.is_error, name
                 assert response.structured_content, name
-                if name == "get_related_papers":
+                if name in {"get_related_papers", "manage_watchlist"}:
                     assert response.structured_content["status"] == "invalid"
+            # Verify manage_watchlist create -> conflict -> delete via stdio MCP
+            created = await client.call_tool(
+                "manage_watchlist",
+                {"action": "save", "slug": "stdio-test", "venues": ["Nature"], "days": 7},
+            )
+            assert not created.is_error and created.structured_content["status"] == "ok"
+            conflict = await client.call_tool(
+                "manage_watchlist",
+                {"action": "save", "slug": "stdio-test", "venues": ["Science"]},
+            )
+            assert not conflict.is_error and conflict.structured_content["status"] == "conflict"
+            deleted = await client.call_tool(
+                "manage_watchlist",
+                {"action": "delete", "slug": "stdio-test"},
+            )
+            assert not deleted.is_error and deleted.structured_content["status"] == "ok"
             # Also verify new preprint_policy and sort='balanced' parameters via stdio MCP
             bad_pp = await client.call_tool(
                 "search_papers",

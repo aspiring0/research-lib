@@ -50,7 +50,7 @@ Run `rlib watchlists` (CLI) or `list_config("watchlists")` (MCP) to inspect acti
 | `computational-biology` | Computational Biology & Genomics | 14 | 7 genomics/bio journals + bioRxiv |
 | `general-science` | Multidisciplinary Science Highlights | 7 | 6 major multidisciplinary journals |
 
-To create your own presets without modifying the package, copy `config/watchlists.yml` to `~/.config/researchlib/watchlists.yml` and edit it freely. Validate any preset offline with:
+To create or manage your own presets without hand-editing YAML, use `rlib watchlists add` (guided wizard in a terminal, or pass flags like `-v`, `-q`, `--preprints`, `--days`), `rlib watch -v ... --save <slug>`, or ask your AI assistant via the `manage_watchlist` MCP tool. ResearchLib writes atomically to `~/.config/researchlib/watchlists.yml` (seeding bundled examples on first write and asking before overwriting an existing slug). Validate any preset offline with:
 
 ```bash
 rlib watch <slug> --preview

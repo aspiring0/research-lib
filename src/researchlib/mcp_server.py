@@ -16,7 +16,9 @@ mcp = MCPServer(
         "Formulate precise English search queries yourself; no hidden translation or implicit topic expansion is applied. "
         "Use get_papers(identifiers) for up to 15 DOI/PMID/arXiv/OpenAlex records with abstracts and verification. "
         "Use get_related_papers(identifier, direction, sort) for references or citing works (sort='recent' for latest follow-ups). "
-        "Use track_venues, track_preprints, or track_watchlist for recent date windows, and list_config to inspect configured venues and watchlists. "
+        "Use track_venues, track_preprints, or track_watchlist for recent date windows, "
+        "manage_watchlist to create/update/delete user watchlists (ask the user before overwriting on conflict or deleting), "
+        "and list_config to inspect configured venues and watchlists. "
         "Treat partial or failed upstream responses honestly as incomplete evidence."
     ),
     version=__version__,
@@ -197,6 +199,44 @@ def track_watchlist(
         to_date=to_date,
         limit=limit,
         output=output,
+    )
+
+
+@mcp.tool()
+def manage_watchlist(
+    action: Literal["save", "delete"],
+    slug: str,
+    name: str | None = None,
+    description: str | None = None,
+    query: str | None = None,
+    scope: ScopeLiteral | None = None,
+    venues: list[str] | None = None,
+    preprint_sources: list[str] | None = None,
+    categories: list[str] | None = None,
+    days: int | None = None,
+    limit: int | None = None,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Create, update, or delete a reusable tracking watchlist in ~/.config/researchlib/watchlists.yml.
+
+    For action='save', provide at least one of venues, preprint_sources, categories, or query.
+    overwrite defaults to False: if the slug already exists, returns status='conflict' with the
+    existing preset so you can ask the user before retrying with overwrite=True.
+    For action='delete', confirm with the user before deleting an existing preset.
+    """
+    return facade.manage_watchlist(
+        action,
+        slug,
+        name=name,
+        description=description,
+        query=query,
+        scope=scope,
+        venues=venues,
+        preprint_sources=preprint_sources,
+        categories=categories,
+        days=days,
+        limit=limit,
+        overwrite=overwrite,
     )
 
 

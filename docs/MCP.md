@@ -43,7 +43,7 @@ command = "/absolute/path/to/.local/bin/rlib-mcp"
 
 ---
 
-## Seven MCP Tools (v0.4.0)
+## Eight MCP Tools (v0.4.0)
 
 | Tool | Key Arguments | Purpose |
 | :--- | :--- | :--- |
@@ -53,6 +53,7 @@ command = "/absolute/path/to/.local/bin/rlib-mcp"
 | `track_venues` | `days=7`, `venues`, `query`, `scope="title_abstract"`, `from_date`, `to_date`, `article_types="articles"\|"all"`, `limit=20`, `output="compact"\|"full"` | Recent journal articles by any journal name, alias, slug, or ISSN |
 | `track_preprints` | `days=7`, `query`, `scope="title_abstract"`, `sources`, `categories`, `from_date`, `to_date`, `limit=20`, `output="compact"\|"full"` | Recent arXiv, bioRxiv, and medRxiv preprints by query and/or category |
 | `track_watchlist` | `name`, `venues`, `scope`, `days`, `from_date`, `to_date`, `limit`, `output="compact"\|"full"` | One-click execution of a configured preset in `watchlists.yml` |
+| `manage_watchlist` | `action="save"\|"delete"`, `slug`, `name`, `description`, `query`, `scope`, `venues`, `preprint_sources`, `categories`, `days`, `limit`, `overwrite=False` | Create, update, or delete a reusable preset in `~/.config/researchlib/watchlists.yml` (returns `conflict` if slug exists and `overwrite=False`) |
 | `list_config` | `section="all"\|"venues"\|"watchlists"\|"providers"` | Inspect configured venue shortcuts (ISSNs), watchlists, and enabled providers |
 
 ### Accepted Identifier Formats (`get_papers` & `get_related_papers`)
@@ -68,4 +69,4 @@ command = "/absolute/path/to/.local/bin/rlib-mcp"
 2. Inspect `status`, `failures`, `has_more`, and compact cards (`id`, `title`, `first_author`, `journal`, `published_date`, `citation_count`, `url`, `abstract_available`, `sources`).
 3. Call `get_papers(identifiers=[...])` on 5–15 selected IDs to retrieve full abstracts and verify DOIs across OpenAlex, Europe PMC, and Crossref.
 4. Use `get_related_papers(identifier, direction="citations", sort="recent", from_year=2025)` to follow recent papers citing a key work, or `direction="references", sort="citations"` for foundational prior work.
-5. For routine monitoring, call `list_config("watchlists")` and `track_watchlist(...)`, or call `track_venues` / `track_preprints` directly.
+5. For routine monitoring, call `list_config("watchlists")` and `track_watchlist(...)`, create/update presets with `manage_watchlist(...)` (asking the user before overwriting on `conflict` or deleting), or call `track_venues` / `track_preprints` directly.

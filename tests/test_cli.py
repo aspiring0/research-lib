@@ -571,3 +571,86 @@ def test_doctor_prints_missing_key_guidance(tmp_path, monkeypatch):
     assert "rlib setup" in res.output
     assert "OPENALEX_API_KEY" in res.output
     assert "https://openalex.org/settings/api" in res.output
+
+
+def test_watchlists_subcommands_add_conflict_show_remove_path_and_watch_save(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("RESEARCHLIB_CONFIG", raising=False)
+    monkeypatch.setenv("RESEARCHLIB_CONFIG_DIR", str(tmp_path / "cfg"))
+
+    # Add a new watchlist via CLI flags
+    add_res = runner.invoke(
+        cli.app,
+        [
+            "watchlists", "add", "crispr-tools",
+            "--name", "CRISPR Tools",
+            "-v", "Nature,Nature Methods",
+            "-q", "CRISPR AND editing",
+            "--preprints", "biorxiv",
+            "--days", "14",
+            "-n", "25",
+            "-f", "json",
+        ],
+    )
+    assert add_res.exit_code == 0, add_res.output
+    payload = json.loads(add_res.stdout)
+    assert payload["status"] == "ok" and payload["action"] == "created"
+    assert (tmp_path / "cfg" / "watchlists.yml").exists()
+
+    # Duplicate without --overwrite fails in non-TTY
+    dup_res = runner.invoke(
+        cli.app,
+        ["watchlists", "add", "crispr-tools", "-v", "Science"],
+    )
+    assert dup_res.exit_code != 0
+    assert "already exists" in dup_res.output
+
+    # Duplicate with --overwrite succeeds
+    ow_res = runner.invoke(
+        cli.app,
+        ["watchlists", "add", "crispr-tools", "-v", "Science", "--days", "7", "--overwrite", "-f", "json"],
+    )
+    assert ow_res.exit_code == 0, ow_res.output
+    assert json.loads(ow_res.stdout)["action"] == "updated"
+
+    # Show single watchlist
+    show_res = runner.invoke(cli.app, ["watchlists", "show", "crispr-tools", "-f", "json"])
+    assert show_res.exit_code == 0, show_res.output
+    shown = json.loads(show_res.stdout)
+    assert shown["watchlist"]["venues"] == ["Science"]
+
+    # Path subcommand
+    path_res = runner.invoke(cli.app, ["watchlists", "path"])
+    assert path_res.exit_code == 0 and "watchlists.yml" in path_res.stdout
+
+    # Backward-compatible `rlib watchlists` still lists all
+    list_res = runner.invoke(cli.app, ["watchlists"])
+    assert list_res.exit_code == 0 and "crispr-tools" in list_res.stdout and "ai-agents" in list_res.stdout
+
+    # Remove with --yes
+    rm_res = runner.invoke(cli.app, ["watchlists", "remove", "crispr-tools", "--yes"])
+    assert rm_res.exit_code == 0, rm_res.output
+    assert "crispr-tools" not in runner.invoke(cli.app, ["watchlists"]).stdout
+
+    # `rlib watch -v ... -q ... --save <slug>` saves and runs
+    track_res = {
+        "status": "ok",
+        "source_type": "venues",
+        "window_start": "2026-11-01",
+        "window_end": "2026-11-07",
+        "returned": 0,
+        "raw_candidates": 0,
+        "unique_candidates": 0,
+        "candidates_truncated": False,
+        "display_truncated": False,
+        "has_more": False,
+        "failures": {},
+        "results": [],
+    }
+    with patch.object(cli.api, "track_venues", return_value=track_res):
+        save_watch = runner.invoke(
+            cli.app,
+            ["watch", "-v", "Nature,Bioinformatics", "-q", "protein", "--days", "7", "--save", "quick-saved"],
+        )
+    assert save_watch.exit_code == 0, save_watch.output
+    assert "quick-saved" in runner.invoke(cli.app, ["watchlists"]).stdout

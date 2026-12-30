@@ -15,7 +15,7 @@
 ## Domain guardrails
 
 - Evidence integrity — Never invent paper titles, DOIs, IDs, abstracts, citations, source provenance, or API results, and never imply that a limited or failed search was exhaustive.
-- Public contracts — Check [docs/DESIGN.md](docs/DESIGN.md) before changing the 7 MCP tools, provider selection, ranking, output formats, installer, or config discovery. Keep `README.md`, `README_ZH.md`, `docs/`, and tests synchronized with API changes.
+- Public contracts — Check [docs/DESIGN.md](docs/DESIGN.md) before changing the 8 MCP tools, provider selection, ranking, output formats, installer, or config discovery. Keep `README.md`, `README_ZH.md`, `docs/`, and tests synchronized with API changes.
 - Ranking contract — Topic queries default to `sort="balanced"` (`preprint_policy="auto"`), author-only defaults to `sort="recent"`, and explicit `sort="relevance"` remains strictly topic+rank-only (no citations, journal metrics, age, or preprint cap).
 - API and secret hygiene — Respect provider syntax, pagination, rate limits, and retries. Keep credentials in env vars or `~/.config/researchlib/.env` (`0600`); never log or return secrets. Prefer mocked responses in tests; avoid broad live API sweeps without direction.
 - Verification honesty — If the official `mcp` SDK is unavailable and the real SDK stdio test skips, report it as unverified rather than passed.

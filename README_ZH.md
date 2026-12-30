@@ -64,12 +64,13 @@ rlib get 10.1038/s41586-021-03819-2 -f bibtex > alphafold.bib
 rlib watch -v "Nature Methods" -q "protein language model" --days 7
 rlib track preprints -s biorxiv -q "protein language model" --days 7
 
-# 查看可用的追踪清单，运行内置的计算生物学清单
+# 查看、创建或运行追踪清单
 rlib watchlists
+rlib watchlists add                        # 终端交互式向导（也可用 -v/-q/--preprints 传参）
 rlib watch computational-biology --days 7 -f markdown
 ```
 
-每次运行都会查询指定时间范围内的论文。常看的主题和期刊可以参照[清单示例](config/watchlists.yml)写进 `~/.config/researchlib/watchlists.yml`，下次直接按名称运行。
+每次运行都会查询指定时间范围内的论文。你可以用 `rlib watchlists add`（或 `rlib watch -v ... --save <名称>`）创建自定义清单，也可以直接让 AI 助手通过 `manage_watchlist` 帮你创建（自动保存到 `~/.config/researchlib/watchlists.yml`，也可参照[清单示例](config/watchlists.yml)手动编辑）。
 
 ## 检索范围与配置
 

@@ -7,7 +7,13 @@ import re
 from functools import lru_cache
 from typing import Any, Literal
 
-from .config import VALID_PREPRINT_POLICIES, VALID_SEARCH_SCOPES, load_settings, user_env_path
+from .config import (
+    VALID_PREPRINT_POLICIES,
+    VALID_SEARCH_SCOPES,
+    load_settings,
+    user_env_path,
+    writable_watchlists_path,
+)
 from .details import DetailsService, compact_paper
 from .http import HTTPClient
 from .models import RealtimeSearchResult, RelatedPapersResult, SearchFilters, TrackResult
@@ -17,7 +23,13 @@ from .related import RelatedPapersService
 from .service import SearchService, build_registry
 from .tracking import RealtimeTracker
 from .venues import find_venue, load_venues
-from .watchlists import load_watchlists
+from .watchlists import (
+    build_watchlist,
+    delete_watchlist_entry,
+    inspect_watchlist_venues,
+    load_watchlists,
+    save_watchlist_entry,
+)
 
 
 def _dump(value) -> dict[str, Any]:
@@ -329,6 +341,49 @@ def track_watchlist(
     except ValueError as exc:
         return {"status": "invalid", "error": str(exc)}
     return _track_payload(result, output)
+
+
+def manage_watchlist(
+    action: Literal["save", "delete"],
+    slug: str,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    query: str | None = None,
+    scope: ScopeLiteral | None = None,
+    venues: list[str] | None = None,
+    preprint_sources: list[str] | None = None,
+    categories: list[str] | None = None,
+    days: int | None = None,
+    limit: int | None = None,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    if action not in {"save", "delete"}:
+        return {"status": "invalid", "error": "action must be 'save' or 'delete'"}
+    settings = load_settings()
+    target_path = writable_watchlists_path(settings)
+    seed_path = settings.tracking.watchlists_file
+    try:
+        if action == "delete":
+            return delete_watchlist_entry(target_path, seed_path, slug)
+        entry = build_watchlist(
+            slug,
+            name=name,
+            description=description,
+            query=query,
+            scope=scope,
+            venues=venues,
+            preprint_sources=preprint_sources,
+            categories=categories,
+            days=days,
+            limit=limit,
+        )
+        res = save_watchlist_entry(target_path, seed_path, entry, overwrite=overwrite)
+    except ValueError as exc:
+        return {"status": "invalid", "error": str(exc)}
+    if res.get("status") == "ok" and entry.venues:
+        res["venue_resolution"] = inspect_watchlist_venues(entry.venues, settings.tracking.venues_file)
+    return res
 
 
 def list_config(

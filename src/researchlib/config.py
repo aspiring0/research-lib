@@ -189,6 +189,23 @@ def user_env_path() -> Path:
     return user_config_dir() / ".env"
 
 
+def user_watchlists_path() -> Path:
+    return user_config_dir() / "watchlists.yml"
+
+
+def writable_watchlists_path(settings: Settings) -> Path:
+    """Return the safe writable watchlists.yml path without mutating bundled defaults."""
+    current = settings.tracking.watchlists_file
+    repo_dir = repo_config_dir().resolve()
+    try:
+        current_parent = current.resolve().parent
+    except OSError:
+        current_parent = current.parent
+    if current_parent == repo_dir:
+        return user_watchlists_path()
+    return current
+
+
 def read_env_file(path: Path | None = None) -> dict[str, str]:
     target = path if path is not None else user_env_path()
     values: dict[str, str] = {}
@@ -298,11 +315,13 @@ def load_dotenv(path: Path | None = None) -> None:
 
 def resolve_config_file(path: str | Path, *, base_dir: Path | None = None) -> Path:
     target = Path(path).expanduser()
-    if target.is_absolute() or target.exists():
+    repo_dir = repo_config_dir().resolve()
+    if target.is_absolute():
+        return target
+    if target.exists() and target.resolve().parent != repo_dir:
         return target
     candidates: list[Path] = []
-    repo_dir = repo_config_dir()
-    if base_dir is not None and base_dir.resolve() != repo_dir.resolve():
+    if base_dir is not None and base_dir.resolve() != repo_dir:
         candidates.extend([base_dir / target, base_dir / target.name])
     user_dir = user_config_dir()
     candidates.extend([user_dir / target.name, repo_dir / target.name])

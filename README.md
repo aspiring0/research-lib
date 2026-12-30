@@ -62,12 +62,13 @@ Use `-d references` to go back to the papers it cites. In an AI client, start wi
 rlib watch -v "Nature Methods" -q "protein language model" --days 7
 rlib track preprints -s biorxiv -q "protein language model" --days 7
 
-# List tracking presets and run a bundled watchlist
+# List, create, or run tracking watchlists
 rlib watchlists
+rlib watchlists add                        # guided wizard (or pass -v/-q/--preprints)
 rlib watch computational-biology --days 7 -f markdown
 ```
 
-Each run checks the requested date window. To reuse your own topics and journals, adapt the [example watchlists](config/watchlists.yml) in `~/.config/researchlib/watchlists.yml`.
+Each run checks the requested date window. Create reusable watchlists with `rlib watchlists add`, save an ad-hoc watch with `rlib watch -v ... --save <slug>`, or ask your AI assistant via `manage_watchlist` (stored in `~/.config/researchlib/watchlists.yml`; see [example watchlists](config/watchlists.yml)).
 
 ## Coverage and configuration
 

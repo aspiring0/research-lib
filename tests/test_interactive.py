@@ -420,6 +420,57 @@ def test_interactive_watchlist_venues_preprints_and_config(mocked_api, capsys):
     assert [name for name, _ in mocked_api] == ["track_watchlist", "track_venues", "track_preprints"]
 
 
+def test_interactive_create_overwrite_and_delete_watchlist(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("RESEARCHLIB_CONFIG", raising=False)
+    monkeypatch.setenv("RESEARCHLIB_CONFIG_DIR", str(tmp_path / "cfg"))
+
+    prompter = ScriptedPrompter([
+        # Enter watchlist menu -> Create new watchlist
+        "watchlist",
+        "__create__",
+        "my-topic",              # slug
+        "My Topic",              # display name
+        "Track my topic",        # description
+        True,                    # include journals?
+        "pick",                  # pick from venues.yml
+        ["nature"],              # selected venues
+        "",                      # extra journals
+        ["biorxiv"],             # preprint sources
+        "",                      # categories
+        "CRISPR",                # query
+        "title_abstract",        # scope
+        "14",                    # days
+        "20",                    # limit
+        # Create again with same slug -> triggers overwrite prompt -> confirm True
+        "watchlist",
+        "__create__",
+        "my-topic",
+        "My Topic Updated",
+        "",
+        True,
+        "custom",
+        "Science",
+        [],
+        "",
+        "7",
+        "",
+        True,                    # confirm overwrite
+        # Delete the created watchlist
+        "watchlist",
+        "__delete__",
+        "my-topic",
+        True,                    # confirm delete
+        "exit",
+    ])
+    InteractiveSession(prompter=prompter).run()
+    out = capsys.readouterr().out
+    assert "rlib watch my-topic" in out
+    assert "Deleted watchlist 'my-topic'" in out
+    from researchlib.watchlists import load_watchlists
+    assert "my-topic" not in load_watchlists(tmp_path / "cfg" / "watchlists.yml")
+
+
 def test_questionary_prompter_choice_conversion(monkeypatch):
     import questionary
 

@@ -107,6 +107,9 @@ rlib related arxiv:2401.12345 -d references --sort citations -f markdown
 rlib watch -v "Nature,Bioinformatics,Cell Genomics" --days 7
 rlib watch -v "Nature Methods" -v "Genome Biology" -q "protein design" --days 14
 
+# Save a custom journal watch directly as a reusable watchlist
+rlib watch -v "Nature,Science" -q "CRISPR" --days 7 --save my-crispr
+
 # Preview and validate a watchlist preset offline
 rlib watch ai-agents --preview
 rlib track watchlist computational-biology --days 14 --preview -f json
@@ -143,6 +146,11 @@ rlib mcp uninstall <client>      # remove ResearchLib from a client config
 rlib doctor                      # check config paths, providers, keys, and MCP status
 rlib venues                      # list local journal catalog
 rlib watchlists                  # list active tracking presets
+rlib watchlists add              # launch guided interactive watchlist creator
+rlib watchlists add my-topic -v "Nature,Bioinformatics" -q "CRISPR" --preprints biorxiv --days 14
+rlib watchlists show my-topic    # inspect a single watchlist preset
+rlib watchlists remove my-topic  # delete a watchlist preset
+rlib watchlists path             # show active and writable watchlists.yml paths
 ```
 
 ## Installation, Update & Uninstall

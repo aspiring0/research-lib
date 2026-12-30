@@ -16,6 +16,7 @@ from .cli import _echo, _paper, _split_authors, _split_csv, _summary
 from .config import ENV_KEY_SPECS, load_dotenv, read_env_file, save_env_values, user_env_path
 from .formatting import format_bibtex, format_markdown
 from .progress import TerminalProgress
+from .watchlists import normalize_watchlist_slug
 
 SEARCH_SOURCES = ("openalex", "europe_pmc", "pubmed", "crossref", "arxiv")
 PREPRINT_SOURCES = ("arxiv", "biorxiv", "medrxiv")
@@ -781,25 +782,208 @@ class InteractiveSession:
                 rerun=lambda: self._flow_search(initial=params),
             )
 
-    def _flow_watchlist(self, initial: dict[str, Any] | None = None) -> None:
+    def _flow_create_watchlist(self, initial_slug: str | None = None) -> str | None:
+        def _validate_slug(raw: str) -> bool | str:
+            try:
+                normalize_watchlist_slug(raw)
+                return True
+            except ValueError as exc:
+                return str(exc)
+
+        slug_raw = self.prompter.text(
+            "Watchlist slug (e.g. protein-design, lowercase letters/digits/-/_):",
+            default=initial_slug or "",
+            validate=_validate_slug,
+        )
+        if slug_raw is None:
+            return None
+        slug = normalize_watchlist_slug(slug_raw)
+
+        default_name = slug.replace("-", " ").replace("_", " ").title()
+        name_raw = self.prompter.text(
+            f"Display name (Enter for '{default_name}'):",
+            default=default_name,
+        )
+        if name_raw is None:
+            return None
+        display_name = name_raw.strip() or default_name
+
+        desc_raw = self.prompter.text("Short description (optional, Enter to skip):", default="")
+        if desc_raw is None:
+            return None
+        description = desc_raw.strip() or None
+
+        venues: list[str] = []
+        include_venues = self.prompter.confirm("Include journals (venues)?", default=True)
+        if include_venues is None:
+            return None
+        if include_venues:
+            picked = self._prompt_venues(allow_any=False)
+            if picked is None:
+                return None
+            venues = picked
+
+        preprint_choices = [PromptChoice(src, src, checked=False) for src in PREPRINT_SOURCES]
+        preprints_picked = self.prompter.checkbox(
+            "Preprint sources (Space to toggle, Enter to skip/confirm):",
+            preprint_choices,
+        )
+        if preprints_picked is None:
+            return None
+        preprint_sources = [str(s) for s in preprints_picked]
+
+        categories: list[str] = []
+        if preprint_sources:
+            cats_raw = self.prompter.text(
+                "Preprint categories (optional CSV, e.g. cs.AI,cs.LG, Enter to skip):",
+                default="",
+            )
+            if cats_raw is None:
+                return None
+            categories = _split_csv([cats_raw]) or []
+
+        query_raw = self.prompter.text(
+            "Boolean keyword query (optional, Enter to skip):",
+            default="",
+        )
+        if query_raw is None:
+            return None
+        query = query_raw.strip() or None
+
+        scope: str | None = None
+        if query:
+            scope_choice = self.prompter.select(
+                "Keyword search scope:",
+                [PromptChoice(label, val) for val, label in SCOPES],
+                default="title_abstract",
+            )
+            if scope_choice is None:
+                return None
+            scope = scope_choice
+
+        days_raw = self.prompter.text(
+            "Default lookback window in days:",
+            default="7",
+            validate=lambda s: _validate_int_range(s, minimum=1, maximum=3650),
+        )
+        if days_raw is None:
+            return None
+        days = int(days_raw.strip())
+
+        limit_raw = self.prompter.text(
+            "Default max results (1-100, Enter for 20):",
+            default="",
+            validate=lambda s: _validate_int_range(s, minimum=1, maximum=100, allow_blank=True),
+        )
+        if limit_raw is None:
+            return None
+        limit = _parse_optional_int(limit_raw)
+
+        res = api.manage_watchlist(
+            "save",
+            slug,
+            name=display_name,
+            description=description,
+            query=query,
+            scope=scope,  # type: ignore[arg-type]
+            venues=venues,
+            preprint_sources=preprint_sources,
+            categories=categories,
+            days=days,
+            limit=limit,
+            overwrite=False,
+        )
+        if res.get("status") == "conflict":
+            existing = res.get("existing") or {}
+            _echo(
+                f"Watchlist '{slug}' already exists: {existing.get('name', slug)} "
+                f"(days={existing.get('days', 7)}, venues={len(existing.get('venues') or [])})",
+                fg=typer.colors.YELLOW,
+            )
+            confirm_ow = self.prompter.confirm(f"Overwrite existing watchlist '{slug}'?", default=False)
+            if not confirm_ow:
+                _echo("Cancelled.", fg=typer.colors.YELLOW)
+                typer.echo()
+                return None
+            res = api.manage_watchlist(
+                "save",
+                slug,
+                name=display_name,
+                description=description,
+                query=query,
+                scope=scope,  # type: ignore[arg-type]
+                venues=venues,
+                preprint_sources=preprint_sources,
+                categories=categories,
+                days=days,
+                limit=limit,
+                overwrite=True,
+            )
+
+        if res.get("status") != "ok":
+            _echo(f"Could not save watchlist: {res.get('error', 'unknown error')}", fg=typer.colors.RED)
+            typer.echo()
+            return None
+
+        action = res.get("action", "saved")
+        _echo(f"Watchlist '{slug}' {action} in {res.get('path')}", fg=typer.colors.GREEN, bold=True)
+        _print_cli_hint(f"rlib watch {slug}")
+        typer.echo()
+        return slug
+
+    def _flow_delete_watchlist(self) -> None:
         cfg = api.list_config("watchlists")
         watchlists = cfg.get("watchlists") or {}
         if not watchlists:
-            _echo("No watchlists configured in watchlists.yml.", fg=typer.colors.YELLOW)
+            _echo("No watchlists to delete.", fg=typer.colors.YELLOW)
             typer.echo()
             return
+        choices = [
+            PromptChoice(f"{slug} — {wl['name']}", slug)
+            for slug, wl in watchlists.items()
+        ]
+        choices.append(PromptChoice("<- Back", "back"))
+        slug = self.prompter.select("Select a watchlist to delete:", choices)
+        if slug in (None, "back"):
+            return
+        confirm_del = self.prompter.confirm(f"Delete watchlist '{slug}'?", default=False)
+        if not confirm_del:
+            _echo("Cancelled.", fg=typer.colors.YELLOW)
+            typer.echo()
+            return
+        res = api.manage_watchlist("delete", slug)
+        if res.get("status") != "ok":
+            _echo(f"Could not delete watchlist: {res.get('error', 'unknown error')}", fg=typer.colors.RED)
+        else:
+            _echo(f"Deleted watchlist '{slug}' from {res.get('path')}", fg=typer.colors.GREEN)
+        typer.echo()
+
+    def _flow_watchlist(self, initial: dict[str, Any] | None = None) -> None:
+        cfg = api.list_config("watchlists")
+        watchlists = cfg.get("watchlists") or {}
 
         state = dict(initial or {})
-        wl_choices = [
+        wl_choices: list[PromptChoice] = [
+            PromptChoice("+ Create new watchlist", "__create__"),
+        ]
+        wl_choices.extend(
             PromptChoice(
                 f"{slug} — {wl['name']} (days={wl.get('days', 7)}, venues={len(wl.get('venues') or [])})",
                 slug,
             )
             for slug, wl in watchlists.items()
-        ]
+        )
+        if watchlists:
+            wl_choices.append(PromptChoice("- Delete a watchlist", "__delete__"))
         wl_choices.append(PromptChoice("<- Back", "back"))
         slug = self.prompter.select("Select a watchlist:", wl_choices, default=state.get("name"))
         if slug in (None, "back"):
+            return
+        if slug == "__create__":
+            self._flow_create_watchlist()
+            return
+        if slug == "__delete__":
+            self._flow_delete_watchlist()
             return
 
         run_mode = self.prompter.select(
@@ -1477,6 +1661,11 @@ class InteractiveSession:
         target.write_text(rendered + "\n", encoding="utf-8")
         _echo(f"Saved {len(export_items)} paper(s) to {target}", fg=typer.colors.GREEN)
         typer.echo()
+
+
+def run_watchlist_wizard(initial_slug: str | None = None, prompter: Prompter | None = None) -> str | None:
+    """Launch the guided interactive watchlist creator."""
+    return InteractiveSession(prompter=prompter)._flow_create_watchlist(initial_slug=initial_slug)
 
 
 def run_interactive(prompter: Prompter | None = None) -> None:

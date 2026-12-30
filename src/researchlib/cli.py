@@ -98,6 +98,7 @@ MAIN_EPILOG = """\
            rlib setup         (configure OPENALEX_API_KEY, CONTACT_EMAIL, NCBI_API_KEY)
            rlib venues [-f text|json]
            rlib watchlists [-f text|json]
+           rlib watchlists add [SLUG] [-v ...] [-q ...] [--days 7]
            rlib doctor [-f text|json]
 
 [bold cyan]Config & Environment[/bold cyan]
@@ -127,6 +128,16 @@ MCP_EPILOG = """\
   rlib mcp status                  # check which AI clients are connected
 """
 
+WATCHLISTS_EPILOG = """\
+[bold cyan]Examples[/bold cyan]
+  rlib watchlists                                         # list all configured watchlists
+  rlib watchlists add                                     # guided interactive wizard (in a TTY)
+  rlib watchlists add protein-design -v "Nature,Science" -q '"protein design"' --days 14
+  rlib watchlists show protein-design                     # inspect one watchlist
+  rlib watchlists remove protein-design                   # delete a watchlist
+  rlib watchlists path                                    # show active & writable watchlists.yml paths
+"""
+
 app = typer.Typer(
     no_args_is_help=False,
     rich_markup_mode="rich",
@@ -145,8 +156,15 @@ mcp_app = typer.Typer(
     help="Connect, inspect, or run the ResearchLib MCP server for AI clients.",
     epilog=MCP_EPILOG,
 )
+watchlists_app = typer.Typer(
+    invoke_without_command=True,
+    rich_markup_mode="rich",
+    help="List, create, inspect, or remove tracking watchlists.",
+    epilog=WATCHLISTS_EPILOG,
+)
 app.add_typer(track_app, name="track")
 app.add_typer(mcp_app, name="mcp")
+app.add_typer(watchlists_app, name="watchlists")
 
 
 def _is_interactive_tty() -> bool:
@@ -901,6 +919,7 @@ def track_watchlist_cmd(
         "[bold cyan]Examples[/bold cyan]\n"
         '  rlib watch -v "Nature,Bioinformatics,Cell Genomics" --days 7\n'
         '  rlib watch -v "Nature Methods" -v "Genome Biology" -q "protein" --scope title\n'
+        '  rlib watch -v "Nature,Science" -q "CRISPR" --days 7 --save my-crispr\n'
         "  rlib watch ai-agents --days 7\n"
         '  rlib watch computational-biology --scope all -f markdown'
     ),
@@ -927,6 +946,8 @@ def watch_cmd(
     to_date: str | None = typer.Option(None, help="Explicit window end date (YYYY-MM-DD)."),
     all_types: bool = typer.Option(False, "--all-types", help="Include editorials/corrections when watching custom journals."),
     limit: int | None = typer.Option(None, "--limit", "-n", help="Max results (clamped to 1-100; default: preset limit or 20)."),
+    save: str | None = typer.Option(None, "--save", help="Save this custom journal watch as a reusable watchlist slug."),
+    overwrite: bool = typer.Option(False, "--overwrite", help="Allow overwriting an existing watchlist when using --save."),
     preview: bool = typer.Option(False, "--preview", help="Validate and preview a preset offline."),
     output: Output = typer.Option(Output.compact, help="Payload detail: compact or full."),
     abstract: bool = typer.Option(False, "--abstract", help="Print abstracts in text/markdown output (implies --output full)."),
@@ -935,12 +956,30 @@ def watch_cmd(
     """Watch custom journal names (-v/--venue) or run a watchlists.yml preset."""
     venue_list = _split_csv(venue)
     if name:
+        if save:
+            raise typer.BadParameter("--save cannot be combined with an existing watchlist NAME")
         _run_watchlist(name, venue_list, scope, days, from_date, to_date, limit, output, abstract, format, preview)
         return
     if preview:
         raise typer.BadParameter("--preview requires a watchlist name")
     if not venue_list:
         raise typer.BadParameter("provide a watchlist NAME (see `rlib watchlists`) or custom journals via --venue / -v")
+    if save:
+        saved = _save_watchlist_with_confirm(
+            save,
+            venues=venue_list,
+            query=query,
+            scope=scope.value if scope is not None else None,
+            days=days if days is not None else 7,
+            limit=limit,
+            overwrite=overwrite,
+            emit_json=False,
+        )
+        if format != Format.json:
+            _echo(
+                f"Saved watchlist '{saved['slug']}' ({saved['action']}) -> {saved['path']}",
+                fg=typer.colors.GREEN,
+            )
     effective_output = Output.full if (abstract or format == Format.bibtex) else output
     with TerminalProgress("Tracking journals...") as progress:
         data = api.track_venues(
@@ -979,28 +1018,251 @@ def list_venues_cmd(
         _echo(f"ISSN: {', '.join(venue['issns'])}{suffix}", indent="   ")
 
 
-@app.command("watchlists")
-def list_watchlists_cmd(
-    format: SimpleFormat = typer.Option(SimpleFormat.text, "--format", "-f"),
+def _print_watchlist_item(slug: str, wl: dict[str, Any]) -> None:
+    _echo(f"{slug} | {wl['name']}", fg=typer.colors.CYAN, bold=True)
+    if wl.get("description"):
+        _echo(wl["description"], indent="   ")
+    parts = [f"days={wl.get('days', 7)}"]
+    if wl.get("limit"):
+        parts.append(f"limit={wl['limit']}")
+    if wl.get("scope"):
+        parts.append(f"scope={wl['scope']}")
+    if wl.get("venues"):
+        parts.append(f"venues={', '.join(wl['venues'])}")
+    if wl.get("preprint_sources"):
+        parts.append(f"preprints={','.join(wl['preprint_sources'])}")
+    if wl.get("categories"):
+        parts.append(f"categories={','.join(wl['categories'])}")
+    _echo(" | ".join(parts), indent="   ")
+    if wl.get("query"):
+        _echo(f"query: {wl['query']}", fg=typer.colors.BRIGHT_BLACK, indent="   ")
+
+
+def _save_watchlist_with_confirm(
+    slug: str,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    query: str | None = None,
+    scope: str | None = None,
+    venues: list[str] | None = None,
+    preprint_sources: list[str] | None = None,
+    categories: list[str] | None = None,
+    days: int | None = None,
+    limit: int | None = None,
+    overwrite: bool = False,
+    emit_json: bool = False,
+) -> dict[str, Any]:
+    res = api.manage_watchlist(
+        "save",
+        slug,
+        name=name,
+        description=description,
+        query=query,
+        scope=scope,  # type: ignore[arg-type]
+        venues=venues,
+        preprint_sources=preprint_sources,
+        categories=categories,
+        days=days,
+        limit=limit,
+        overwrite=overwrite,
+    )
+    if res.get("status") == "conflict":
+        if not emit_json and _is_interactive_tty():
+            existing = res.get("existing") or {}
+            _echo(f"Watchlist '{res['slug']}' already exists in {res['path']}:", fg=typer.colors.YELLOW)
+            _print_watchlist_item(res["slug"], existing)
+            if typer.confirm(f"Overwrite existing watchlist '{res['slug']}'?", default=False):
+                res = api.manage_watchlist(
+                    "save",
+                    slug,
+                    name=name,
+                    description=description,
+                    query=query,
+                    scope=scope,  # type: ignore[arg-type]
+                    venues=venues,
+                    preprint_sources=preprint_sources,
+                    categories=categories,
+                    days=days,
+                    limit=limit,
+                    overwrite=True,
+                )
+            else:
+                _echo("Cancelled.", fg=typer.colors.YELLOW)
+                raise typer.Exit(1)
+        else:
+            if emit_json:
+                typer.echo(json.dumps(res, ensure_ascii=False, indent=2))
+            else:
+                typer.echo(
+                    f"Error: watchlist '{res['slug']}' already exists in {res['path']}. Pass --overwrite to replace it.",
+                    err=True,
+                )
+            raise typer.Exit(1)
+    if res.get("status") != "ok":
+        if emit_json:
+            typer.echo(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            typer.echo(f"Error: {res.get('error', 'could not save watchlist')}", err=True)
+        raise typer.Exit(1)
+    return res
+
+
+@watchlists_app.callback(invoke_without_command=True)
+def watchlists_callback(
+    ctx: typer.Context,
+    format: SimpleFormat = typer.Option(SimpleFormat.text, "--format", "-f", help="Output format: text or json."),
 ) -> None:
-    """List configured tracking watchlists from watchlists.yml."""
+    """List configured tracking watchlists from watchlists.yml (or use add/show/remove/path)."""
+    if ctx.invoked_subcommand is not None:
+        return
     data = api.list_config("watchlists")
     if _show_json_or_error(data, format):
         return
     for slug, wl in data["watchlists"].items():
-        _echo(f"{slug} | {wl['name']}", fg=typer.colors.CYAN, bold=True)
-        if wl.get("description"):
-            _echo(wl["description"], indent="   ")
-        parts = [f"days={wl.get('days', 7)}"]
-        if wl.get("venues"):
-            parts.append(f"venues={', '.join(wl['venues'])}")
-        if wl.get("preprint_sources"):
-            parts.append(f"preprints={','.join(wl['preprint_sources'])}")
-        if wl.get("categories"):
-            parts.append(f"categories={','.join(wl['categories'])}")
-        _echo(" | ".join(parts), indent="   ")
-        if wl.get("query"):
-            _echo(f"query: {wl['query']}", fg=typer.colors.BRIGHT_BLACK, indent="   ")
+        _print_watchlist_item(slug, wl)
+
+
+@watchlists_app.command("add")
+def watchlists_add_cmd(
+    slug: str | None = typer.Argument(None, help="Watchlist slug (e.g. protein-design). Omit in a TTY for interactive wizard."),
+    name: str | None = typer.Option(None, "--name", help="Human-readable display name (defaults to title-cased slug)."),
+    description: str | None = typer.Option(None, "--description", help="Optional short description."),
+    venue: list[str] | None = typer.Option(None, "--venue", "-v", help="Journal name(s), slug(s), or ISSN(s) (repeatable/CSV)."),
+    query: str | None = typer.Option(None, "--query", "-q", help="Optional Boolean keyword query."),
+    scope: SearchScope | None = typer.Option(None, "--scope", help="Optional search scope for query."),
+    preprints: list[str] | None = typer.Option(None, "--preprints", "-s", help="Preprint source(s): arxiv, biorxiv, medrxiv (repeatable/CSV)."),
+    categories: list[str] | None = typer.Option(None, "--categories", "-c", help="Preprint category filter(s) (repeatable/CSV)."),
+    days: int | None = typer.Option(None, "--days", help="Default lookback window in days (default: 7)."),
+    limit: int | None = typer.Option(None, "--limit", "-n", help="Default max results (1-100)."),
+    overwrite: bool = typer.Option(False, "--overwrite", help="Replace an existing watchlist without prompting."),
+    interactive: bool = typer.Option(False, "--interactive", "-i", help="Launch the guided interactive watchlist wizard."),
+    format: SimpleFormat = typer.Option(SimpleFormat.text, "--format", "-f", help="Output format: text or json."),
+) -> None:
+    """Create or update a watchlist in ~/.config/researchlib/watchlists.yml."""
+    venue_list = _split_csv(venue)
+    preprint_list = _split_csv(preprints)
+    category_list = _split_csv(categories)
+    has_content_flags = any([venue_list, query, preprint_list, category_list])
+
+    if interactive or (slug is None and not has_content_flags):
+        if not _is_interactive_tty():
+            raise typer.BadParameter(
+                "provide a SLUG and at least one of --venue, --preprints, --categories, or --query (or run in a TTY for the wizard)"
+            )
+        from .interactive import run_watchlist_wizard
+
+        run_watchlist_wizard(initial_slug=slug)
+        return
+
+    if not slug:
+        raise typer.BadParameter("provide a watchlist SLUG (e.g. `rlib watchlists add protein-design -v Nature`)")
+
+    res = _save_watchlist_with_confirm(
+        slug,
+        name=name,
+        description=description,
+        query=query,
+        scope=scope.value if scope is not None else None,
+        venues=venue_list,
+        preprint_sources=preprint_list,
+        categories=category_list,
+        days=days,
+        limit=limit,
+        overwrite=overwrite,
+        emit_json=(format == SimpleFormat.json),
+    )
+    if format == SimpleFormat.json:
+        typer.echo(json.dumps(res, ensure_ascii=False, indent=2))
+        return
+    _echo(f"Watchlist '{res['slug']}' {res['action']} -> {res['path']}", fg=typer.colors.GREEN, bold=True)
+    _print_watchlist_item(res["slug"], res["watchlist"])
+    vr = res.get("venue_resolution") or {}
+    if vr.get("dynamic_openalex"):
+        _echo(
+            f"Note: resolved dynamically via OpenAlex at runtime: {', '.join(vr['dynamic_openalex'])}",
+            fg=typer.colors.BRIGHT_BLACK,
+        )
+    _echo(f"Run: rlib watch {res['slug']}", fg=typer.colors.CYAN)
+
+
+@watchlists_app.command("show")
+def watchlists_show_cmd(
+    slug: str = typer.Argument(..., help="Watchlist slug to inspect."),
+    format: SimpleFormat = typer.Option(SimpleFormat.text, "--format", "-f", help="Output format: text or json."),
+) -> None:
+    """Show details of a single configured watchlist."""
+    from .config import load_settings
+
+    settings = load_settings()
+    data = api.list_config("watchlists")
+    watchlists = data.get("watchlists") or {}
+    key = slug.strip()
+    if key not in watchlists:
+        err = {
+            "status": "not_found",
+            "slug": key,
+            "path": str(settings.tracking.watchlists_file),
+            "error": f"unknown watchlist '{key}'; available: {', '.join(sorted(watchlists)) or '(none)'}",
+        }
+        if format == SimpleFormat.json:
+            typer.echo(json.dumps(err, ensure_ascii=False, indent=2))
+        else:
+            typer.echo(f"Error: {err['error']}", err=True)
+        raise typer.Exit(1)
+    payload = {
+        "status": "ok",
+        "slug": key,
+        "path": str(settings.tracking.watchlists_file),
+        "watchlist": watchlists[key],
+    }
+    if format == SimpleFormat.json:
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+    _print_watchlist_item(key, watchlists[key])
+    _echo(f"config: {payload['path']}", fg=typer.colors.BRIGHT_BLACK, indent="   ")
+
+
+@watchlists_app.command("remove")
+def watchlists_remove_cmd(
+    slug: str = typer.Argument(..., help="Watchlist slug to delete."),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt."),
+    format: SimpleFormat = typer.Option(SimpleFormat.text, "--format", "-f", help="Output format: text or json."),
+) -> None:
+    """Delete a watchlist from ~/.config/researchlib/watchlists.yml."""
+    if not yes and format != SimpleFormat.json and _is_interactive_tty():
+        if not typer.confirm(f"Delete watchlist '{slug}'?", default=False):
+            _echo("Cancelled.", fg=typer.colors.YELLOW)
+            raise typer.Exit(1)
+    res = api.manage_watchlist("delete", slug)
+    if format == SimpleFormat.json:
+        typer.echo(json.dumps(res, ensure_ascii=False, indent=2))
+        if res.get("status") != "ok":
+            raise typer.Exit(1)
+        return
+    if res.get("status") != "ok":
+        typer.echo(f"Error: {res.get('error', 'could not delete watchlist')}", err=True)
+        raise typer.Exit(1)
+    _echo(f"Deleted watchlist '{res['slug']}' from {res['path']}", fg=typer.colors.GREEN)
+
+
+@watchlists_app.command("path")
+def watchlists_path_cmd(
+    format: SimpleFormat = typer.Option(SimpleFormat.text, "--format", "-f", help="Output format: text or json."),
+) -> None:
+    """Show active and writable watchlists.yml file paths."""
+    from .config import load_settings, writable_watchlists_path
+
+    settings = load_settings()
+    payload = {
+        "active": str(settings.tracking.watchlists_file),
+        "writable": str(writable_watchlists_path(settings)),
+    }
+    if format == SimpleFormat.json:
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+    _echo(f"active:   {payload['active']}")
+    _echo(f"writable: {payload['writable']}")
 
 
 @app.command("setup")
