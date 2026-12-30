@@ -111,3 +111,36 @@ def test_details_compact_output_omits_abstract_and_nulls(monkeypatch):
         assert all(v is not None for v in rec.values())
     finally:
         client.close()
+
+
+def test_merge_upgrades_partial_truncated_and_untitled_titles():
+    from researchlib.merge import merge_records
+
+    # Main-only title upgraded when another source provides main + subtitle
+    r1 = PaperRecord(title="AlphaFold 3", doi="10.1038/af3", source="openalex")
+    r2 = PaperRecord(
+        title="AlphaFold 3: Accurate structure prediction of biomolecular interactions",
+        doi="10.1038/af3",
+        source="crossref",
+    )
+    merged = merge_records([r1, r2])
+    assert len(merged) == 1
+    assert merged[0].paper.title == "AlphaFold 3: Accurate structure prediction of biomolecular interactions"
+    assert merged[0].paper.field_sources["title"] == "crossref"
+
+    # Ellipsis-truncated title upgraded by full title
+    t1 = PaperRecord(title="Single-cell spatial transcriptomics reveals...", doi="10.1038/sc1", source="crossref")
+    t2 = PaperRecord(
+        title="Single-cell spatial transcriptomics reveals immune niches in tumors",
+        doi="10.1038/sc1",
+        source="openalex",
+    )
+    merged_trunc = merge_records([t1, t2])
+    assert merged_trunc[0].paper.title == "Single-cell spatial transcriptomics reveals immune niches in tumors"
+
+    # [untitled] upgraded by real title
+    u1 = PaperRecord(title="[untitled]", doi="10.1038/u1", source="crossref")
+    u2 = PaperRecord(title="Recovered Paper Title", doi="10.1038/u1", source="openalex")
+    merged_untitled = merge_records([u1, u2])
+    assert merged_untitled[0].paper.title == "Recovered Paper Title"
+

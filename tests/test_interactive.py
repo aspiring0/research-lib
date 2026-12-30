@@ -442,6 +442,7 @@ def test_interactive_create_overwrite_and_delete_watchlist(monkeypatch, tmp_path
         "title_abstract",        # scope
         "14",                    # days
         "20",                    # limit
+        False,                   # run watchlist now? -> No
         # Create again with same slug -> triggers overwrite prompt -> confirm True
         "watchlist",
         "__create__",
@@ -456,6 +457,7 @@ def test_interactive_create_overwrite_and_delete_watchlist(monkeypatch, tmp_path
         "7",
         "",
         True,                    # confirm overwrite
+        False,                   # run watchlist now? -> No
         # Delete the created watchlist
         "watchlist",
         "__delete__",
@@ -517,3 +519,159 @@ def test_empty_search_shows_retry_without_running_it(monkeypatch, capsys):
     assert len(calls) == 1
     assert "Retry failed sources: rlib search stars -s pubmed" in output
     assert "Candidate limit" in output and "Show more:" not in output
+
+
+def test_short_label_adapts_to_terminal_width_and_cjk(monkeypatch):
+    import os
+    from researchlib import interactive
+
+    long_title = "Comprehensive atlas of small open reading frames across human tissues and developmental stages"
+    paper = {"title": long_title, "year": 2026, "first_author": "Ada Lovelace"}
+
+    # Wide terminal (140 cols): full title should be preserved, not hard-cut at 55 chars
+    monkeypatch.setattr(os, "get_terminal_size", lambda *a, **kw: os.terminal_size((140, 24)))
+    monkeypatch.setattr(interactive.shutil, "get_terminal_size", lambda fallback=(100, 24): os.terminal_size((140, 24)))
+    wide_label = interactive._short_label(paper, 1)
+    assert long_title in wide_label
+
+    # Narrow terminal (70 cols): truncates gracefully with ellipsis
+    monkeypatch.setattr(interactive.shutil, "get_terminal_size", lambda fallback=(100, 24): os.terminal_size((70, 24)))
+    narrow_label = interactive._short_label(paper, 1)
+    assert narrow_label.startswith("#1 ") and "…" in narrow_label
+
+
+def test_interactive_result_action_loop_context_numbering_cache_and_resurface(monkeypatch, capsys):
+    from researchlib.interactive import InteractiveSession
+
+    results = [
+        {"paper": {"title": "First Paper Title", "doi": "10.1000/p1", "year": 2026, "first_author": "Alice"}},
+        {"paper": {"title": "Second Paper Title", "doi": "10.1000/p2", "year": 2026, "first_author": "Bob"}},
+        {"paper": {"title": "Third Paper Title", "doi": "10.1000/p3", "year": 2026, "first_author": "Carol"}},
+    ]
+    get_calls: list[list[str]] = []
+
+    def fake_get_papers(ids, **kwargs):
+        get_calls.append(list(ids))
+        return {
+            "status": "ok",
+            "results": [
+                {
+                    "requested_id": ident,
+                    "sources": ["openalex"],
+                    "record": {
+                        "title": f"Full {ident}",
+                        "doi": ident,
+                        "year": 2026,
+                        "abstract": f"Abstract body for {ident}",
+                    },
+                }
+                for ident in ids
+            ],
+            "invalid": [],
+            "not_found": [],
+            "unresolved": [],
+            "failures": {},
+        }
+
+    monkeypatch.setattr(facade, "get_papers", fake_get_papers)
+
+    seen_prompts: list[tuple[str, str, list[str]]] = []
+
+    class RecordingPrompter(ScriptedPrompter):
+        def select(self, message, choices, *, default=None):
+            seen_prompts.append(("select", message, [c.title for c in choices]))
+            return super().select(message, choices, default=default)
+
+        def checkbox(self, message, choices):
+            seen_prompts.append(("checkbox", message, [c.title for c in choices]))
+            return super().checkbox(message, choices)
+
+    prompter = RecordingPrompter([
+        "abstracts",
+        [],                # user forgot Space and pressed Enter -> should warn cleanly
+        "abstracts",
+        ["10.1000/p3"],    # pick #3 -> should fetch & show with original #3 numbering
+        "abstracts",
+        ["10.1000/p3"],    # pick #3 again -> should reuse full_cache, no 2nd network call
+        "show_list",       # re-display the 3-paper list
+        "back",
+    ])
+    InteractiveSession(prompter=prompter)._result_action_loop(
+        results,
+        heading="Tracked Venues (2026-12-24..2026-12-30)",
+    )
+    out = capsys.readouterr().out
+
+    # Prompt explicitly names the active result set and paper count, plus clear back target
+    first_select_msg, first_choices = seen_prompts[0][1], seen_prompts[0][2]
+    assert "Tracked Venues (2026-12-24..2026-12-30)" in first_select_msg
+    assert "3 papers" in first_select_msg
+    assert any("Back to main menu" in label for label in first_choices)
+
+    # Checkbox prompts explain Space-to-select and mark already-loaded items
+    assert "Space" in seen_prompts[1][1]
+    assert "No papers selected" in out
+    assert any("[loaded]" in label for label in seen_prompts[5][2])
+
+    # Only 1 get_papers call (second selection reused full_cache)
+    assert get_calls == [["10.1000/p3"]]
+    # Abstract view preserves original #3 number and has clear section framing
+    assert "3. Full 10.1000/p3" in out
+    assert "Full details & abstracts" in out
+    # "Show result list again" re-printed the original list
+    assert "First Paper Title" in out and "Second Paper Title" in out
+
+
+def test_interactive_empty_track_venues_offers_rerun(monkeypatch, capsys):
+    calls: list[int] = []
+
+    def fake_track_venues(*, days=7, **kwargs):
+        calls.append(days)
+        if days == 7:
+            return {
+                "status": "ok",
+                "window_start": "2026-12-24",
+                "window_end": "2026-12-30",
+                "returned": 0,
+                "raw_candidates": 0,
+                "unique_candidates": 0,
+                "has_more": False,
+                "failures": {},
+                "results": [],
+            }
+        return {
+            "status": "ok",
+            "window_start": "2026-12-01",
+            "window_end": "2026-12-30",
+            "returned": 1,
+            "raw_candidates": 1,
+            "unique_candidates": 1,
+            "has_more": False,
+            "failures": {},
+            "results": [{"paper": {"title": "New Cell Paper", "doi": "10.1016/cell.1", "year": 2026}}],
+        }
+
+    monkeypatch.setattr(facade, "track_venues", fake_track_venues)
+    prompter = ScriptedPrompter([
+        "track_venues",
+        "custom",
+        "Cell",
+        "",          # keyword
+        "7",         # days -> returns 0 results
+        "20",        # limit
+        True,        # research articles only
+        True,        # confirm "Modify filters & run again?"
+        "custom",
+        "Cell",
+        "",
+        "30",        # widened days -> returns 1 result
+        "20",
+        True,
+        "back",      # exit action loop
+        "exit",
+    ])
+    InteractiveSession(prompter=prompter).run()
+    out = capsys.readouterr().out
+    assert calls == [7, 30]
+    assert "New Cell Paper" in out
+

@@ -9,7 +9,7 @@ from ..models import Author, DiscoveryPage, PaperRecord, SearchFilters
 from ..query import pubmed_query
 from ..venues import normalize_issn
 from .base import Provider
-from .utils import normalize_doi, normalize_pmcid, normalize_pmid, parse_author_spec, provenance, year_from
+from .utils import clean_text, normalize_doi, normalize_pmcid, normalize_pmid, parse_author_spec, provenance, year_from
 
 
 _MONTHS = {
@@ -215,8 +215,9 @@ class PubMedProvider(Provider):
                 pub_status = None
                 doc_type = None
             abstract = "\n".join(abstract_parts) or None
+            title = clean_text(self._text(node.find("ArticleTitle")))
             records.append(PaperRecord(
-                title=self._text(node.find("ArticleTitle")) or "[untitled]",
+                title=title or "[untitled]",
                 authors=author_values,
                 year=year,
                 published_date=published_date,
@@ -234,7 +235,7 @@ class PubMedProvider(Provider):
                 source_rank=offset + index,
                 field_sources=provenance(
                     self.name,
-                    title=self._text(node.find("ArticleTitle")),
+                    title=title,
                     authors=author_values,
                     year=year,
                     journal=journal,

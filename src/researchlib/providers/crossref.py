@@ -41,7 +41,7 @@ class CrossrefProvider(Provider):
         use_offset = filters.sort == "recent"
         params: dict[str, Any] = {
             "rows": rows,
-            "select": "DOI,title,author,published,published-print,published-online,container-title,type,abstract,URL,ISSN",
+            "select": "DOI,title,subtitle,author,published,published-print,published-online,container-title,type,abstract,URL,ISSN",
         }
         offset = int(cursor or 0) if use_offset else 0
         if use_offset:
@@ -156,7 +156,7 @@ class CrossrefProvider(Provider):
             "filter": ",".join(clauses),
             "sort": "published",
             "order": "desc",
-            "select": "DOI,title,author,published,published-print,published-online,container-title,type,abstract,URL,ISSN,indexed",
+            "select": "DOI,title,subtitle,author,published,published-print,published-online,container-title,type,abstract,URL,ISSN,indexed",
         }
         if query and query.strip():
             query_param = "query.title" if scope == "title" else "query.bibliographic"
@@ -198,14 +198,30 @@ class CrossrefProvider(Provider):
                 return parts[0][0]
         return None
 
+    @staticmethod
+    def _compose_title(item: dict[str, Any]) -> str | None:
+        titles = item.get("title") or []
+        subtitles = item.get("subtitle") or []
+        main = clean_text(titles[0]) if titles else None
+        sub = clean_text(subtitles[0]) if subtitles else None
+        if not main:
+            return sub
+        if not sub:
+            return main
+        if sub.casefold() in main.casefold():
+            return main
+        sep = " " if main[-1] in ":?!—–" else ": "
+        return f"{main}{sep}{sub}"
+
     def _parse(self, item: dict[str, Any], rank: int | None) -> PaperRecord:
         authors = []
         for author in item.get("author") or []:
             name = author.get("name") or " ".join(filter(None, [author.get("given"), author.get("family")]))
             if name:
                 authors.append(Author(name=name, orcid=author.get("ORCID")))
-        titles = item.get("title") or []
+        title = self._compose_title(item)
         containers = item.get("container-title") or []
+        journal = clean_text(containers[0]) if containers else None
         journal_issns = list(dict.fromkeys(
             norm
             for raw_issn in (item.get("ISSN") or [])
@@ -217,11 +233,11 @@ class CrossrefProvider(Provider):
         arxiv_id = extract_arxiv_id(doi=doi, url=item.get("URL"))
         pub_status = "preprint" if doc_type == "posted-content" else ("published" if self._date_year(item) else None)
         return PaperRecord(
-            title=titles[0] if titles else "[untitled]",
+            title=title or "[untitled]",
             authors=authors,
             year=self._date_year(item),
             published_date=self._published_date(item),
-            journal=containers[0] if containers else None,
+            journal=journal,
             journal_issns=journal_issns,
             document_type=doc_type,
             doi=doi,
@@ -234,10 +250,10 @@ class CrossrefProvider(Provider):
             source_rank=rank,
             field_sources=provenance(
                 self.name,
-                title=titles[0] if titles else None,
+                title=title,
                 authors=authors,
                 year=self._date_year(item),
-                journal=containers[0] if containers else None,
+                journal=journal,
                 doi=item.get("DOI"),
                 abstract=abstract,
             ),

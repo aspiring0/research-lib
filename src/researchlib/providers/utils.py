@@ -269,10 +269,19 @@ def parse_iso_date(value: str | None, *, field_name: str = "date") -> date | Non
         raise ValueError(f"invalid {field_name}: expected YYYY-MM-DD, got {value!r}") from exc
 
 
+_BLOCK_TAG_RE = re.compile(
+    r"</?(?:p|jats:p|br|sec|jats:sec|jats:title|div|li|tr|td|th|h[1-6])(?:\s+[^<>]*)?/?>",
+    re.I,
+)
+_INLINE_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9:_-]*(?:\s+[^<>]*)?/?>")
+
+
 def clean_text(value: str | None) -> str | None:
     if not value:
         return None
-    text = re.sub(r"<[^>]+>", " ", html.unescape(value))
+    text = _BLOCK_TAG_RE.sub(" ", value)
+    text = _INLINE_TAG_RE.sub("", text)
+    text = html.unescape(text)
     return re.sub(r"\s+", " ", text).strip() or None
 
 

@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Protocol
@@ -12,10 +13,10 @@ from typing import Any, Callable, Protocol
 import typer
 
 from . import app as api
-from .cli import _echo, _paper, _split_authors, _split_csv, _summary
+from .cli import _echo, _paper, _render_get_warnings, _split_authors, _split_csv, _summary
 from .config import ENV_KEY_SPECS, load_dotenv, read_env_file, save_env_values, user_env_path
 from .formatting import format_bibtex, format_markdown
-from .progress import TerminalProgress
+from .progress import TerminalProgress, _display_width, _truncate_display
 from .watchlists import normalize_watchlist_slug
 
 SEARCH_SOURCES = ("openalex", "europe_pmc", "pubmed", "crossref", "arxiv")
@@ -349,17 +350,21 @@ def _paper_identifier(paper: dict[str, Any]) -> str | None:
     return None
 
 
-def _short_label(paper: dict[str, Any], index: int) -> str:
+def _short_label(paper: dict[str, Any], index: int, *, loaded: bool = False) -> str:
     title = str(paper.get("title") or "[untitled]").strip()
-    if len(title) > 58:
-        title = title[:55].rstrip() + "..."
     year = paper.get("year") or (str(paper["published_date"])[:4] if paper.get("published_date") else "?")
     authors = paper.get("authors")
     if isinstance(authors, list) and authors:
         first = authors[0]["name"] if isinstance(authors[0], dict) else str(authors[0])
     else:
         first = paper.get("first_author") or "Unknown"
-    return f"#{index} {title} ({year}, {first})"
+    prefix = f"#{index} "
+    suffix = f" ({year}, {first})" + (" [loaded]" if loaded else "")
+    cols = shutil.get_terminal_size(fallback=(100, 24)).columns
+    budget = max(45, cols - 6 - _display_width(prefix) - _display_width(suffix))
+    if _display_width(title) > budget:
+        title = _truncate_display(title, budget)
+    return f"{prefix}{title}{suffix}"
 
 
 def _validate_int_range(raw: str, *, minimum: int, maximum: int, allow_blank: bool = False) -> bool | str:
@@ -781,6 +786,8 @@ class InteractiveSession:
                 heading=f"Search: {params['query']}" if params["query"] else f"Author: {', '.join(authors or [])}",
                 rerun=lambda: self._flow_search(initial=params),
             )
+        elif not data.get("error") and data.get("status") != "error":
+            self._offer_empty_rerun(lambda: self._flow_search(initial=params))
 
     def _flow_create_watchlist(self, initial_slug: str | None = None) -> str | None:
         def _validate_slug(raw: str) -> bool | str:
@@ -980,7 +987,11 @@ class InteractiveSession:
         if slug in (None, "back"):
             return
         if slug == "__create__":
-            self._flow_create_watchlist()
+            created_slug = self._flow_create_watchlist()
+            if created_slug:
+                run_now = self.prompter.confirm(f"Run watchlist '{created_slug}' now?", default=True)
+                if run_now:
+                    self._flow_watchlist(initial={"name": created_slug})
             return
         if slug == "__delete__":
             self._flow_delete_watchlist()
@@ -1062,6 +1073,8 @@ class InteractiveSession:
                 heading=f"Watchlist: {slug} ({data.get('window_start', '')}..{data.get('window_end', '')})",
                 rerun=lambda: self._flow_watchlist(initial=params),
             )
+        elif not data.get("error") and data.get("status") != "error":
+            self._offer_empty_rerun(lambda: self._flow_watchlist(initial=params))
 
     def _flow_track_venues(self, initial: dict[str, Any] | None = None) -> None:
         state = dict(initial or {})
@@ -1151,6 +1164,8 @@ class InteractiveSession:
                 heading=f"Tracked Venues ({data.get('window_start', '')}..{data.get('window_end', '')})",
                 rerun=lambda: self._flow_track_venues(initial=params),
             )
+        elif not data.get("error") and data.get("status") != "error":
+            self._offer_empty_rerun(lambda: self._flow_track_venues(initial=params))
 
     def _flow_track_preprints(self, initial: dict[str, Any] | None = None) -> None:
         state = dict(initial or {})
@@ -1247,6 +1262,8 @@ class InteractiveSession:
                 heading=f"Tracked Preprints ({data.get('window_start', '')}..{data.get('window_end', '')})",
                 rerun=lambda: self._flow_track_preprints(initial=params),
             )
+        elif not data.get("error") and data.get("status") != "error":
+            self._offer_empty_rerun(lambda: self._flow_track_preprints(initial=params))
 
     def _flow_get_papers(self) -> None:
         raw = self.prompter.text("Enter 1-15 paper IDs (DOI, PMID, arXiv, or OpenAlex W..., space/comma-separated):")
@@ -1275,16 +1292,17 @@ class InteractiveSession:
         items = data.get("results", [])
         for number, item in enumerate(items, 1):
             _paper(item["record"], number, sources=item.get("sources"), abstract=True)
-        for key in ("invalid", "not_found", "unresolved", "failures"):
-            if data.get(key):
-                _echo(
-                    f"{key}: {data[key]}",
-                    fg=typer.colors.RED if key in {"invalid", "failures"} else typer.colors.YELLOW,
-                )
+        _render_get_warnings(data)
         if items:
             self._result_action_loop(items, heading="Paper Details", already_full=True)
 
-    def _flow_related(self, identifier: str | None = None, initial: dict[str, Any] | None = None) -> None:
+    def _flow_related(
+        self,
+        identifier: str | None = None,
+        initial: dict[str, Any] | None = None,
+        *,
+        back_label: str = "Back to main menu",
+    ) -> None:
         state = dict(initial or {})
         ident = identifier
         if not ident:
@@ -1397,8 +1415,12 @@ class InteractiveSession:
             self._result_action_loop(
                 combined,
                 heading=f"Related: {data.get('identifier', ident)}",
-                rerun=lambda: self._flow_related(identifier=ident, initial=params),
+                rerun=lambda: self._flow_related(identifier=ident, initial=params, back_label=back_label),
+                back_label=back_label,
             )
+        elif status != "error":
+            _echo("No related papers found for the selected direction/filters.", fg=typer.colors.YELLOW)
+            self._offer_empty_rerun(lambda: self._flow_related(identifier=ident, initial=params, back_label=back_label))
 
     def _flow_config(self) -> None:
         while True:
@@ -1453,6 +1475,11 @@ class InteractiveSession:
     # In-session result action loop
     # ------------------------------------------------------------------
 
+    def _offer_empty_rerun(self, rerun: Callable[[], None]) -> None:
+        retry = self.prompter.confirm("No results found. Modify filters & run again?", default=False)
+        if retry:
+            rerun()
+
     def _result_action_loop(
         self,
         results: list[dict[str, Any]],
@@ -1460,6 +1487,7 @@ class InteractiveSession:
         heading: str,
         already_full: bool = False,
         rerun: Callable[[], None] | None = None,
+        back_label: str = "Back to main menu",
     ) -> None:
         full_cache: dict[str, dict[str, Any]] = {}
         if already_full:
@@ -1469,75 +1497,117 @@ class InteractiveSession:
                 if ident:
                     full_cache[ident] = item
 
+        n = len(results)
+        noun = "paper" if n == 1 else "papers"
+        show_list_option = False
+
         while True:
             actions: list[PromptChoice] = []
             if not already_full:
-                actions.append(PromptChoice("View full details & abstracts", "abstracts"))
-            actions.append(PromptChoice("Explore references / citations for a paper", "related"))
-            actions.append(PromptChoice("Export results (BibTeX / Markdown / JSON)", "export"))
+                actions.append(PromptChoice(f"View full details & abstracts (pick from {n} {noun})", "abstracts"))
+            actions.append(PromptChoice("Explore references / citations (pick a paper)", "related"))
+            actions.append(PromptChoice(f"Export results (all {n} or pick specific papers)", "export"))
+            if show_list_option:
+                actions.append(PromptChoice(f"Show result list again ({n} {noun})", "show_list"))
             if rerun is not None:
                 actions.append(PromptChoice("Modify filters & run again", "rerun"))
-            actions.append(PromptChoice("<- Back", "back"))
+            actions.append(PromptChoice(f"<- {back_label}", "back"))
 
-            choice = self.prompter.select("Next action for these results:", actions)
+            choice = self.prompter.select(f"Action for {heading} ({n} {noun}):", actions)
             if choice in (None, "back"):
                 return
             if choice == "rerun" and rerun is not None:
                 rerun()
                 return
-            if choice == "abstracts":
-                self._action_fetch_abstracts(results, full_cache)
+            if choice == "show_list":
+                _echo(f"--- {heading} ({n} {noun}) ---", fg=typer.colors.CYAN, bold=True)
+                for number, item in enumerate(results, 1):
+                    paper = _extract_paper(item)
+                    _paper(
+                        paper,
+                        number,
+                        sources=item.get("sources"),
+                        score=item.get("score"),
+                        abstract=already_full,
+                    )
+            elif choice == "abstracts":
+                if self._action_fetch_abstracts(results, full_cache, heading=heading):
+                    show_list_option = True
             elif choice == "related":
-                self._action_related(results)
+                if self._action_related(results, parent_heading=heading):
+                    show_list_option = True
             elif choice == "export":
-                self._action_export(results, heading=heading, full_cache=full_cache)
+                if self._action_export(results, heading=heading, full_cache=full_cache):
+                    show_list_option = True
 
     def _action_fetch_abstracts(
         self,
         results: list[dict[str, Any]],
         full_cache: dict[str, dict[str, Any]],
-    ) -> None:
+        *,
+        heading: str,
+    ) -> bool:
         selectable: list[PromptChoice] = []
+        id_to_index: dict[str, int] = {}
         for idx, item in enumerate(results, 1):
             paper = _extract_paper(item)
             ident = _paper_identifier(paper)
             if ident:
-                selectable.append(PromptChoice(_short_label(paper, idx), ident))
+                id_to_index.setdefault(ident, idx)
+                selectable.append(PromptChoice(_short_label(paper, idx, loaded=(ident in full_cache)), ident))
         if not selectable:
             _echo("None of the returned papers have a resolvable identifier (DOI/PMID/arXiv/OpenAlex).", fg=typer.colors.YELLOW)
-            return
+            return False
         picked = self.prompter.checkbox(
-            "Select up to 15 papers to fetch full details & abstracts:",
+            "Select up to 15 papers to fetch full details & abstracts (Space to select, Enter to confirm):",
             selectable,
         )
+        if picked is None:
+            return False
         if not picked:
-            return
+            _echo("No papers selected (press Space to select items before Enter).", fg=typer.colors.YELLOW)
+            return False
         if len(picked) > 15:
             _echo("Selecting first 15 papers (get_papers limit).", fg=typer.colors.YELLOW)
             picked = picked[:15]
-        _print_cli_hint(build_get_command(picked, output="full"))
-        with TerminalProgress(f"Fetching {len(picked)} paper(s)...") as progress:
-            data = api.get_papers(
-                picked,
-                output="full",
-                on_progress=progress.update if progress.enabled else None,
-            )
-        if data.get("error"):
-            _echo(f"Error: {data['error']}", fg=typer.colors.RED)
-            return
-        for number, item in enumerate(data.get("results", []), 1):
-            _paper(item["record"], number, sources=item.get("sources"), abstract=True)
-            req_id = item.get("requested_id")
-            if req_id:
-                full_cache[req_id] = item
-        for key in ("invalid", "not_found", "unresolved", "failures"):
-            if data.get(key):
-                _echo(
-                    f"{key}: {data[key]}",
-                    fg=typer.colors.RED if key in {"invalid", "failures"} else typer.colors.YELLOW,
-                )
 
-    def _action_related(self, results: list[dict[str, Any]]) -> None:
+        uncached = [ident for ident in picked if ident not in full_cache]
+        fetch_data: dict[str, Any] | None = None
+        if uncached:
+            _print_cli_hint(build_get_command(uncached, output="full"))
+            with TerminalProgress(f"Fetching {len(uncached)} paper(s)...") as progress:
+                fetch_data = api.get_papers(
+                    uncached,
+                    output="full",
+                    on_progress=progress.update if progress.enabled else None,
+                )
+            if fetch_data.get("error"):
+                _echo(f"Error: {fetch_data['error']}", fg=typer.colors.RED)
+                return False
+            for item in fetch_data.get("results", []):
+                req_id = item.get("requested_id")
+                if req_id:
+                    full_cache[req_id] = item
+
+        _echo(
+            f"--- Full details & abstracts ({len(picked)} selected from {heading}) ---",
+            fg=typer.colors.CYAN,
+            bold=True,
+        )
+        typer.echo()
+        shown_any = False
+        for ident in picked:
+            cached = full_cache.get(ident)
+            if cached is not None:
+                orig_num = id_to_index.get(ident, 1)
+                _paper(cached["record"], orig_num, sources=cached.get("sources"), abstract=True)
+                shown_any = True
+        if fetch_data is not None:
+            _render_get_warnings(fetch_data)
+        _echo("-" * min(shutil.get_terminal_size(fallback=(100, 24)).columns, 72), fg=typer.colors.BRIGHT_BLACK)
+        return shown_any
+
+    def _action_related(self, results: list[dict[str, Any]], *, parent_heading: str) -> bool:
         choices: list[PromptChoice] = []
         for idx, item in enumerate(results, 1):
             paper = _extract_paper(item)
@@ -1546,12 +1616,16 @@ class InteractiveSession:
                 choices.append(PromptChoice(_short_label(paper, idx), ident))
         if not choices:
             _echo("None of the returned papers have a resolvable identifier.", fg=typer.colors.YELLOW)
-            return
-        choices.append(PromptChoice("<- Back", "back"))
+            return False
+        choices.append(PromptChoice(f"<- Back to {parent_heading}", "back"))
         selected_id = self.prompter.select("Choose a paper to explore its citation network:", choices)
         if selected_id in (None, "back"):
-            return
-        self._flow_related(identifier=selected_id)
+            return False
+        self._flow_related(identifier=selected_id, back_label=f"Back to {parent_heading}")
+        n = len(results)
+        noun = "paper" if n == 1 else "papers"
+        _echo(f"Returned to: {parent_heading} ({n} {noun})", fg=typer.colors.BRIGHT_BLACK)
+        return True
 
     def _action_export(
         self,
@@ -1559,7 +1633,7 @@ class InteractiveSession:
         *,
         heading: str,
         full_cache: dict[str, dict[str, Any]],
-    ) -> None:
+    ) -> bool:
         fmt = self.prompter.select(
             "Export format:",
             [
@@ -1567,31 +1641,34 @@ class InteractiveSession:
                 PromptChoice("Markdown (.md)", "markdown"),
                 PromptChoice("Markdown with abstracts (.md)", "markdown_abs"),
                 PromptChoice("JSON (.json)", "json"),
-                PromptChoice("<- Back", "back"),
+                PromptChoice(f"<- Back to {heading}", "back"),
             ],
         )
         if fmt in (None, "back"):
-            return
+            return False
 
         scope_choice = self.prompter.select(
             "Which papers to export?",
             [
                 PromptChoice(f"All {len(results)} results", "all"),
                 PromptChoice("Select specific papers", "pick"),
-                PromptChoice("<- Back", "back"),
+                PromptChoice(f"<- Back to {heading}", "back"),
             ],
         )
         if scope_choice in (None, "back"):
-            return
+            return False
 
         chosen_items = results
         if scope_choice == "pick":
             picked_indices = self.prompter.checkbox(
-                "Select papers to export:",
+                "Select papers to export (Space to select, Enter to confirm):",
                 [PromptChoice(_short_label(_extract_paper(item), idx), idx - 1) for idx, item in enumerate(results, 1)],
             )
+            if picked_indices is None:
+                return False
             if not picked_indices:
-                return
+                _echo("No papers selected (press Space to select items before Enter).", fg=typer.colors.YELLOW)
+                return False
             chosen_items = [results[i] for i in picked_indices]
 
         # Enrich compact records on demand when exporting BibTeX or Markdown+abstracts
@@ -1643,24 +1720,25 @@ class InteractiveSession:
             [
                 PromptChoice("Save to file", "file"),
                 PromptChoice("Print to terminal", "print"),
-                PromptChoice("<- Back", "back"),
+                PromptChoice(f"<- Back to {heading}", "back"),
             ],
         )
         if dest in (None, "back"):
-            return
+            return False
         if dest == "print":
             typer.echo(rendered)
             typer.echo()
-            return
+            return True
 
         path_raw = self.prompter.text("File path:", default=default_path)
         if not path_raw or not path_raw.strip():
-            return
+            return False
         target = Path(path_raw.strip())
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(rendered + "\n", encoding="utf-8")
         _echo(f"Saved {len(export_items)} paper(s) to {target}", fg=typer.colors.GREEN)
         typer.echo()
+        return True
 
 
 def run_watchlist_wizard(initial_slug: str | None = None, prompter: Prompter | None = None) -> str | None:

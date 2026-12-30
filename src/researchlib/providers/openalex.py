@@ -13,6 +13,7 @@ from ..venues import Venue, normalize_issn, normalize_venue_name
 from .base import Provider
 from .utils import (
     author_names,
+    clean_text,
     extract_arxiv_id,
     normalize_doi,
     normalize_openalex_id,
@@ -478,8 +479,9 @@ class OpenAlexProvider(Provider):
             if semantic_score is None and rank is not None:
                 semantic_score = round(1.0 / (1.0 + (rank - 1) / 10.0), 6)
             semantic_source = self.name
+        title = clean_text(item.get("title") or item.get("display_name"))
         return PaperRecord(
-            title=item.get("title") or item.get("display_name") or "[untitled]",
+            title=title or "[untitled]",
             authors=author_names(authors),
             year=item.get("publication_year"),
             published_date=item.get("publication_date"),
@@ -508,7 +510,7 @@ class OpenAlexProvider(Provider):
             semantic_source=semantic_source,
             field_sources=provenance(
                 self.name,
-                title=item.get("title"),
+                title=title,
                 authors=authors,
                 year=item.get("publication_year"),
                 journal=source.get("display_name"),

@@ -6,7 +6,7 @@ from typing import Any
 from ..http import HTTPClient
 from ..models import Author, DiscoveryPage, PaperRecord, SearchFilters
 from .base import Provider
-from .utils import normalize_doi, provenance, year_from
+from .utils import clean_text, normalize_doi, provenance, year_from
 
 
 @dataclass
@@ -79,8 +79,9 @@ class BioRxivProvider(Provider):
         version = str(item.get("version") or "1")
         published_doi = normalize_doi(item.get("published"))
         authors = [Author(name=name.strip()) for name in (item.get("authors") or "").split(";") if name.strip()]
+        title = clean_text(item.get("title"))
         return PaperRecord(
-            title=item.get("title") or "[untitled]",
+            title=title or "[untitled]",
             authors=authors,
             year=year_from(item.get("date")),
             published_date=item.get("date"),
@@ -97,7 +98,7 @@ class BioRxivProvider(Provider):
             source_rank=rank,
             field_sources=provenance(
                 self.name,
-                title=item.get("title"),
+                title=title,
                 authors=authors,
                 year=item.get("date"),
                 doi=doi,

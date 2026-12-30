@@ -214,6 +214,19 @@ def _merge_into(current: PaperRecord, incoming: PaperRecord) -> None:
         current.doi = incoming.doi
         current.field_sources["doi"] = incoming.source
 
+    # Upgrade missing, truncated, or main-title-only titles when another source provides a fuller title.
+    if incoming.title and incoming.title != "[untitled]":
+        if not current.title or current.title == "[untitled]":
+            current.title = incoming.title
+            current.field_sources["title"] = incoming.source
+        else:
+            cur_base = re.sub(r"(?:\.{3}|…)\s*$", "", current.title).strip()
+            cur_norm = normalize_title(cur_base)
+            inc_norm = normalize_title(incoming.title)
+            if cur_norm and inc_norm.startswith(cur_norm) and len(inc_norm) > len(cur_norm):
+                current.title = incoming.title
+                current.field_sources["title"] = incoming.source
+
     # Prefer cleaner title without PubMed's trailing period when normalized titles match.
     if (
         current.title.endswith(".")

@@ -7,7 +7,7 @@ from ..models import Author, DiscoveryPage, PaperRecord, SearchFilters
 from ..query import europe_pmc_query
 from ..venues import normalize_issn
 from .base import Provider
-from .utils import extract_arxiv_id, normalize_doi, normalize_pmcid, normalize_pmid, parse_author_spec, provenance, year_from
+from .utils import clean_text, extract_arxiv_id, normalize_doi, normalize_pmcid, normalize_pmid, parse_author_spec, provenance, year_from
 
 
 class EuropePMCProvider(Provider):
@@ -158,8 +158,9 @@ class EuropePMCProvider(Provider):
         pmid = normalize_pmid(item.get("pmid"))
         pmcid = normalize_pmcid(item.get("pmcid"))
         arxiv_id = extract_arxiv_id(doi=doi)
+        title = clean_text(item.get("title"))
         return PaperRecord(
-            title=item.get("title") or "[untitled]",
+            title=title or "[untitled]",
             authors=authors,
             year=year_from(item.get("firstPublicationDate") or item.get("pubYear")),
             journal=source_name,
@@ -180,7 +181,7 @@ class EuropePMCProvider(Provider):
             citation_count=item.get("citedByCount"),
             field_sources=provenance(
                 self.name,
-                title=item.get("title"),
+                title=title,
                 authors=authors,
                 year=item.get("pubYear"),
                 journal=source_name,

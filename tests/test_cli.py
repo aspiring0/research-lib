@@ -654,3 +654,66 @@ def test_watchlists_subcommands_add_conflict_show_remove_path_and_watch_save(tmp
         )
     assert save_watch.exit_code == 0, save_watch.output
     assert "quick-saved" in runner.invoke(cli.app, ["watchlists"]).stdout
+
+
+def test_cli_paper_title_hanging_indent_and_echo_err(monkeypatch, capsys):
+    import os
+
+    monkeypatch.setattr(cli.shutil, "get_terminal_size", lambda fallback=(100, 24): os.terminal_size((44, 24)))
+    cli._paper(
+        {"title": "A very long scientific paper title that wraps cleanly across multiple terminal lines"},
+        12,
+    )
+    out_lines = capsys.readouterr().out.splitlines()
+    assert out_lines[0].startswith("12. A very long")
+    # Continuation lines must align under the title text (len("12. ") == 4 spaces), not column 0
+    assert out_lines[1].startswith("    ")
+
+    # _echo must accept err=True without raising TypeError
+    cli._echo("Stderr failure message", fg=cli.typer.colors.RED, err=True)
+    captured = capsys.readouterr()
+    assert "Stderr failure message" in captured.err
+    assert captured.out == ""
+
+
+def test_cli_empty_list_shows_no_matching_and_tracking_tip():
+    empty_venues = {
+        "status": "ok",
+        "source_type": "venues",
+        "window_start": "2026-12-24",
+        "window_end": "2026-12-30",
+        "returned": 0,
+        "raw_candidates": 0,
+        "unique_candidates": 0,
+        "candidates_truncated": False,
+        "display_truncated": False,
+        "has_more": False,
+        "failures": {},
+        "results": [],
+    }
+    with patch.object(cli.api, "track_venues", return_value=empty_venues):
+        res_text = runner.invoke(cli.app, ["track", "venues", "-v", "cell"])
+        res_json = runner.invoke(cli.app, ["track", "venues", "-v", "cell", "-f", "json"])
+    assert res_text.exit_code == 0
+    assert "No matching papers found." in res_text.output
+    assert "--days" in res_text.output
+    assert json.loads(res_json.stdout)["results"] == []
+
+
+def test_cli_get_warnings_are_human_readable():
+    get_res = {
+        "status": "partial",
+        "results": [],
+        "invalid": ["bad-id"],
+        "not_found": ["10.1000/missing", "pmid:999"],
+        "unresolved": [],
+        "failures": {"openalex": "rate limited"},
+    }
+    with patch.object(cli.api, "get_papers", return_value=get_res):
+        res = runner.invoke(cli.app, ["get", "bad-id", "10.1000/missing"])
+    assert res.exit_code == 0
+    assert "Invalid IDs: bad-id" in res.output
+    assert "Not found: 10.1000/missing, pmid:999" in res.output
+    assert "Warning [openalex]: rate limited" in res.output
+    assert "['10.1000/missing'" not in res.output
+

@@ -194,3 +194,87 @@ def test_arxiv_sends_polite_user_agent(http_settings, monkeypatch):
         http.close()
 
     assert seen_ua == ["researchlib/0.4 (mailto:researcher@example.org)"]
+
+
+def test_clean_text_preserves_inequalities_inline_tags_and_block_spacing():
+    from researchlib.providers.utils import clean_text
+
+    # Must not eat "< 0.05 and n >" when unescaping &lt;/&gt; or handling raw inequalities
+    assert clean_text("Genes with p &lt; 0.05 and n &gt; 10 in vivo") == "Genes with p < 0.05 and n > 10 in vivo"
+    assert clean_text("Thresholds x < 1 and y > 2") == "Thresholds x < 1 and y > 2"
+    # Inline tags should not inject spurious spaces inside chemical/species tokens
+    assert clean_text("Role of H<sub>2</sub>O in <i>E. coli</i> <scp>DNA</scp> repair") == "Role of H2O in E. coli DNA repair"
+    # Block tags should separate adjacent text cleanly
+    assert clean_text("<jats:p>First sentence.</jats:p><jats:p>Second sentence.</jats:p>") == "First sentence. Second sentence."
+    # Embedded newlines/tabs/CR collapse to single spaces
+    assert clean_text("Line one\r\n\tLine two") == "Line one Line two"
+
+
+def test_crossref_requests_subtitle_and_composes_clean_title(http_settings):
+    seen_selects: list[str] = []
+
+    def handler(request):
+        seen_selects.append(request.url.params.get("select", ""))
+        payload = {
+            "message": {
+                "total-results": 2,
+                "items": [
+                    {
+                        "DOI": "10.1038/s41586-026-00001-1",
+                        "title": ["AlphaFold <i>3</i>"],
+                        "subtitle": ["Accurate structure prediction of H<sub>2</sub>O interactions"],
+                        "container-title": ["Nature\n"],
+                        "type": "journal-article",
+                        "published": {"date-parts": [[2026, 12, 20]]},
+                    },
+                    {
+                        "DOI": "10.1038/s41586-026-00002-2",
+                        "title": ["Already Complete: The Full Subtitle"],
+                        "subtitle": ["The Full Subtitle"],
+                        "container-title": ["Nature"],
+                        "type": "journal-article",
+                        "published": {"date-parts": [[2026, 12, 21]]},
+                    },
+                ],
+            }
+        }
+        return httpx.Response(200, json=payload, request=request)
+
+    http = client(http_settings, handler)
+    provider = CrossrefProvider(http, 20)
+    try:
+        page1 = provider.discover("alphafold", SearchFilters(sort="relevance"))
+        page2 = provider.track_venue(["0028-0836"], "2026-12-15", "2026-12-25")
+    finally:
+        http.close()
+
+    assert all("subtitle" in s.split(",") for s in seen_selects)
+    assert page1.records[0].title == "AlphaFold 3: Accurate structure prediction of H2O interactions"
+    assert page1.records[0].journal == "Nature"
+    assert page1.records[1].title == "Already Complete: The Full Subtitle"
+    assert page2.records[0].title == "AlphaFold 3: Accurate structure prediction of H2O interactions"
+
+
+def test_openalex_europe_pmc_biorxiv_clean_titles(http_settings):
+    from researchlib.providers.biorxiv import BioRxivProvider
+    from researchlib.providers.europe_pmc import EuropePMCProvider
+    from researchlib.providers.openalex import OpenAlexProvider
+
+    oa_rec = OpenAlexProvider(client(http_settings, lambda r: httpx.Response(200)), 5)._parse(
+        {"id": "https://openalex.org/W1", "title": "<i>Escherichia coli</i>\nH<sub>2</sub>O &amp; p &lt; 0.05"},
+        rank=1,
+    )
+    assert oa_rec.title == "Escherichia coli H2O & p < 0.05"
+
+    epmc_rec = EuropePMCProvider(client(http_settings, lambda r: httpx.Response(200)), 5)._parse(
+        {"id": "1", "source": "MED", "title": "Role of <i>TP53</i>\tin cancer"},
+        rank=1,
+    )
+    assert epmc_rec.title == "Role of TP53 in cancer"
+
+    bio_rec = BioRxivProvider(client(http_settings, lambda r: httpx.Response(200)), server="biorxiv")._parse(
+        {"doi": "10.1101/2026.01.01.1", "title": "Single-cell\r\n<i>RNA-seq</i> &amp; ATAC-seq"},
+        rank=1,
+    )
+    assert bio_rec.title == "Single-cell RNA-seq & ATAC-seq"
+

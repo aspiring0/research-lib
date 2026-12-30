@@ -312,15 +312,25 @@ def _show_json_or_error(data: dict[str, Any], fmt: Format | SimpleFormat) -> boo
     return False
 
 
-def _echo(text: str, *, fg: str | None = None, bold: bool = False, indent: str = "") -> None:
-    """Wrap plain text before styling; never emit ANSI to redirected stdout."""
+def _echo(
+    text: str,
+    *,
+    fg: str | None = None,
+    bold: bool = False,
+    indent: str = "",
+    subsequent_indent: str | None = None,
+    err: bool = False,
+) -> None:
+    """Wrap plain text before styling; never emit ANSI to redirected stdout/stderr."""
     width = max(20, shutil.get_terminal_size(fallback=(100, 24)).columns)
+    cont_indent = indent if subsequent_indent is None else subsequent_indent
+    stream = sys.stderr if err else sys.stdout
     for line in str(text).splitlines() or [""]:
         wrapped = textwrap.fill(
             line,
             width=width,
             initial_indent=indent,
-            subsequent_indent=indent,
+            subsequent_indent=cont_indent,
             break_long_words=False,
             break_on_hyphens=False,
         )
@@ -328,7 +338,8 @@ def _echo(text: str, *, fg: str | None = None, bold: bool = False, indent: str =
             wrapped,
             fg=fg,
             bold=bold,
-            color=sys.stdout.isatty() and "NO_COLOR" not in os.environ,
+            err=err,
+            color=stream.isatty() and "NO_COLOR" not in os.environ,
         )
 
 
@@ -381,7 +392,13 @@ def _paper(
     score: float | None = None,
     abstract: bool = False,
 ) -> None:
-    _echo(f"{number}. {paper.get('title') or '[untitled]'}", fg=typer.colors.CYAN, bold=True)
+    prefix = f"{number}. "
+    _echo(
+        f"{prefix}{paper.get('title') or '[untitled]'}",
+        fg=typer.colors.CYAN,
+        bold=True,
+        subsequent_indent=" " * len(prefix),
+    )
     meta_parts = []
     author = _author_line(paper)
     if author:
@@ -426,6 +443,21 @@ def _paper(
     typer.echo()
 
 
+def _render_get_warnings(data: dict[str, Any]) -> None:
+    if data.get("invalid"):
+        _echo(f"Invalid IDs: {', '.join(str(x) for x in data['invalid'])}", fg=typer.colors.RED)
+    if data.get("not_found"):
+        _echo(f"Not found: {', '.join(str(x) for x in data['not_found'])}", fg=typer.colors.YELLOW)
+    if data.get("unresolved"):
+        _echo(f"Unresolved IDs: {', '.join(str(x) for x in data['unresolved'])}", fg=typer.colors.YELLOW)
+    failures = data.get("failures") or {}
+    if isinstance(failures, dict):
+        for source, message in failures.items():
+            _echo(f"Warning [{source}]: {message}", fg=typer.colors.RED, indent="  ")
+    elif failures:
+        _echo(f"Failures: {failures}", fg=typer.colors.RED)
+
+
 def _emit_list(
     data: dict[str, Any],
     fmt: Format,
@@ -444,6 +476,14 @@ def _emit_list(
         typer.echo(format_bibtex(results))
         return
     _summary(data, prefix=summary_prefix)
+    if not results:
+        _echo("No matching papers found.", fg=typer.colors.YELLOW)
+        if data.get("window_start") and data.get("status") != "error":
+            _echo(
+                "Tip: try expanding the date window (e.g. --days 30) or broadening filters.",
+                fg=typer.colors.BRIGHT_BLACK,
+            )
+        return
     for number, item in enumerate(results, 1):
         paper = item.get("paper", item)
         _paper(
@@ -623,12 +663,7 @@ def get_papers(
         return
     for number, item in enumerate(items, 1):
         _paper(item["record"], number, sources=item.get("sources"), abstract=output == Output.full)
-    for key in ("invalid", "not_found", "unresolved", "failures"):
-        if data.get(key):
-            _echo(
-                f"{key}: {data[key]}",
-                fg=typer.colors.RED if key in {"invalid", "failures"} else typer.colors.YELLOW,
-            )
+    _render_get_warnings(data)
 
 
 @app.command(
