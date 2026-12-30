@@ -26,6 +26,8 @@ curl -fsSL https://senmao.org/rlib.py | python3 -
 curl.exe -fsSL https://senmao.org/rlib.py | py -
 ```
 
+Open a new terminal after installation so `rlib` is picked up from your updated User `PATH`.
+
 ### Search from the terminal
 
 ```sh

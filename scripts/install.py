@@ -276,6 +276,72 @@ def _is_managed_windows_shim(path, tool):
     return f"\\Scripts\\{tool}.exe" in text
 
 
+def _normalize_windows_path_entry(entry):
+    return os.path.expandvars(entry.strip().strip('"')).rstrip("\\/").lower()
+
+
+def _merge_windows_user_path(existing, bin_dir):
+    """Return (new_path, changed) with bin_dir appended if not already present."""
+    target = str(bin_dir)
+    target_norm = _normalize_windows_path_entry(target)
+    entries = [part.strip() for part in (existing or "").split(";") if part.strip()]
+    for entry in entries:
+        if _normalize_windows_path_entry(entry) == target_norm:
+            return existing or "", False
+    entries.append(target)
+    return ";".join(entries), True
+
+
+def _ensure_windows_user_path(bin_dir):
+    """Ensure bin_dir is in HKCU\\Environment\\Path and broadcast WM_SETTINGCHANGE.
+
+    Returns "added", "present", or "failed".
+    """
+    try:
+        import winreg
+    except ImportError:
+        return "failed"
+
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            "Environment",
+            0,
+            winreg.KEY_READ | winreg.KEY_SET_VALUE,
+        ) as key:
+            try:
+                existing, reg_type = winreg.QueryValueEx(key, "Path")
+            except FileNotFoundError:
+                existing, reg_type = "", winreg.REG_EXPAND_SZ
+            if reg_type not in (winreg.REG_SZ, winreg.REG_EXPAND_SZ):
+                reg_type = winreg.REG_EXPAND_SZ
+            new_path, changed = _merge_windows_user_path(existing, bin_dir)
+            if not changed:
+                return "present"
+            winreg.SetValueEx(key, "Path", 0, reg_type, new_path)
+    except OSError:
+        return "failed"
+
+    try:
+        import ctypes
+
+        HWND_BROADCAST = 0xFFFF
+        WM_SETTINGCHANGE = 0x001A
+        SMTO_ABORTIFHUNG = 0x0002
+        ctypes.windll.user32.SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            0,
+            "Environment",
+            SMTO_ABORTIFHUNG,
+            5000,
+            None,
+        )
+    except (AttributeError, OSError):
+        pass
+    return "added"
+
+
 def build(release):
     src = release / "src"
     python = _venv_python(release)
@@ -355,13 +421,24 @@ def _install_windows():
         raise
 
     print(f"Installed {shims['rlib']} and {shims['rlib-mcp']}")
+    path_status = _ensure_windows_user_path(BIN)
     found_rlib = shutil.which("rlib")
-    if not found_rlib or Path(found_rlib).resolve() != shims["rlib"].resolve():
-        print("Add to PATH (PowerShell, then open a new terminal):")
-        print(
-            f'  [Environment]::SetEnvironmentVariable("Path", '
-            f'[Environment]::GetEnvironmentVariable("Path", "User") + ";{BIN}", "User")'
-        )
+    on_current_path = bool(found_rlib and Path(found_rlib).resolve() == shims["rlib"].resolve())
+    if path_status == "added":
+        print(f"Added {BIN} to your Windows User PATH.")
+    if not on_current_path:
+        if path_status in ("added", "present"):
+            if path_status == "present":
+                print(f"{BIN} is in your Windows User PATH.")
+            print("Open a new terminal to use 'rlib', or run in this PowerShell window:")
+            print(f'  $env:Path = "{BIN};$env:Path"')
+        else:
+            print("Add to PATH (PowerShell, then open a new terminal):")
+            print(
+                f'  $p = [Environment]::GetEnvironmentVariable("Path", "User"); '
+                f'[Environment]::SetEnvironmentVariable("Path", '
+                f'$(if ($p) {{ "$p;{BIN}" }} else {{ "{BIN}" }}), "User")'
+            )
     print("Next steps:")
     print("  1. Configure free API keys (recommended):   rlib setup")
     print("  2. Connect Claude / Codex / Antigravity:    rlib mcp install")

@@ -358,3 +358,131 @@ class InstallerTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as ctx:
                 self.installer.install()
             self.assertIn("Refusing to overwrite", str(ctx.exception))
+
+    def test_merge_windows_user_path_handles_empty_append_and_dedup(self):
+        bin_dir = r"C:\Users\Guo\AppData\Local\researchlib\bin"
+        self.assertEqual(self.installer._merge_windows_user_path("", bin_dir), (bin_dir, True))
+        self.assertEqual(
+            self.installer._merge_windows_user_path(r"C:\Tools;D:\Bin;", bin_dir),
+            (rf"C:\Tools;D:\Bin;{bin_dir}", True),
+        )
+        # Case-insensitive and trailing-slash deduplication
+        existing = r"C:\Tools;c:\users\guo\appdata\local\researchlib\bin\\"
+        self.assertEqual(self.installer._merge_windows_user_path(existing, bin_dir), (existing, False))
+
+    def test_ensure_windows_user_path_updates_registry_idempotently(self):
+        bin_dir = Path(r"C:\Users\Guo\AppData\Local\researchlib\bin")
+        reg_state = {"value": None, "type": None, "set_calls": []}
+
+        class FakeKey:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        class FakeWinreg:
+            HKEY_CURRENT_USER = object()
+            KEY_READ = 1
+            KEY_SET_VALUE = 2
+            REG_SZ = 1
+            REG_EXPAND_SZ = 2
+
+            def OpenKey(self, root, subkey, reserved, access):
+                return FakeKey()
+
+            def QueryValueEx(self, key, name):
+                if reg_state["value"] is None:
+                    raise FileNotFoundError(name)
+                return reg_state["value"], reg_state["type"]
+
+            def SetValueEx(self, key, name, reserved, reg_type, value):
+                reg_state["value"] = value
+                reg_state["type"] = reg_type
+                reg_state["set_calls"].append((name, reg_type, value))
+
+        fake_winreg = FakeWinreg()
+        with patch.dict(sys.modules, {"winreg": fake_winreg}):
+            # Missing Path -> creates REG_EXPAND_SZ
+            self.assertEqual(self.installer._ensure_windows_user_path(bin_dir), "added")
+            self.assertEqual(reg_state["value"], str(bin_dir))
+            self.assertEqual(reg_state["type"], FakeWinreg.REG_EXPAND_SZ)
+            self.assertEqual(len(reg_state["set_calls"]), 1)
+
+            # Second call -> already present, no duplicate write
+            self.assertEqual(self.installer._ensure_windows_user_path(bin_dir), "present")
+            self.assertEqual(len(reg_state["set_calls"]), 1)
+
+            # Existing REG_SZ preserved when appending
+            reg_state["value"] = r"C:\Python312\Scripts"
+            reg_state["type"] = FakeWinreg.REG_SZ
+            self.assertEqual(self.installer._ensure_windows_user_path(bin_dir), "added")
+            self.assertEqual(reg_state["value"], rf"C:\Python312\Scripts;{bin_dir}")
+            self.assertEqual(reg_state["type"], FakeWinreg.REG_SZ)
+
+        # Registry OSError degrades gracefully to "failed"
+        class FailingWinreg(FakeWinreg):
+            def OpenKey(self, root, subkey, reserved, access):
+                raise OSError("access denied")
+
+        with patch.dict(sys.modules, {"winreg": FailingWinreg()}):
+            self.assertEqual(self.installer._ensure_windows_user_path(bin_dir), "failed")
+
+    def test_windows_install_auto_configures_path_and_falls_back_on_failure(self):
+        win_root = self.home / "win_path_test" / "researchlib"
+        win_bin = win_root / "bin"
+
+        def fake_build(release):
+            scripts = release / "Scripts"
+            scripts.mkdir(parents=True)
+            (release / "pyvenv.cfg").touch()
+            (scripts / "rlib.exe").touch()
+            (scripts / "rlib-mcp.exe").touch()
+
+        buf_ok = io.StringIO()
+        with (
+            patch.object(self.installer, "_is_windows", return_value=True),
+            patch.object(self.installer, "ROOT", win_root),
+            patch.object(self.installer, "BIN", win_bin),
+            _non_root_ctx(),
+            patch.object(
+                self.installer.shutil,
+                "which",
+                side_effect=lambda name: "git" if name == "git" else None,
+            ),
+            patch.object(self.installer, "_find_uv", return_value=None),
+            patch.object(self.installer, "_find_python311", return_value=("python", (3, 12))),
+            patch.object(self.installer, "build", side_effect=fake_build),
+            patch.object(self.installer, "_ensure_windows_user_path", return_value="added") as ensure_path,
+            patch.object(sys, "stdout", buf_ok),
+        ):
+            self.installer.install()
+
+        ensure_path.assert_called_once_with(win_bin)
+        out_ok = buf_ok.getvalue()
+        self.assertIn("Added", out_ok)
+        self.assertIn("Windows User PATH", out_ok)
+        self.assertIn("Open a new terminal", out_ok)
+        self.assertIn("$env:Path", out_ok)
+
+        buf_fail = io.StringIO()
+        with (
+            patch.object(self.installer, "_is_windows", return_value=True),
+            patch.object(self.installer, "ROOT", win_root),
+            patch.object(self.installer, "BIN", win_bin),
+            _non_root_ctx(),
+            patch.object(
+                self.installer.shutil,
+                "which",
+                side_effect=lambda name: "git" if name == "git" else None,
+            ),
+            patch.object(self.installer, "_find_uv", return_value=None),
+            patch.object(self.installer, "_find_python311", return_value=("python", (3, 12))),
+            patch.object(self.installer, "build", side_effect=fake_build),
+            patch.object(self.installer, "_ensure_windows_user_path", return_value="failed"),
+            patch.object(sys, "stdout", buf_fail),
+        ):
+            self.installer.install()
+
+        out_fail = buf_fail.getvalue()
+        self.assertIn("SetEnvironmentVariable", out_fail)

@@ -26,6 +26,8 @@ curl -fsSL https://senmao.org/rlib.py | python3 -
 curl.exe -fsSL https://senmao.org/rlib.py | py -
 ```
 
+安装脚本会自动把 `rlib` 加入用户 `PATH`；安装完成后请新开一个终端窗口再运行 `rlib`。
+
 ### 在终端查论文
 
 ```sh
