@@ -23,7 +23,7 @@ from .progress import TerminalProgress
 MAIN_EPILOG = """\
 [bold cyan]Detailed Command Usage & Examples[/bold cyan]
 
-[bold]1. search[/bold] — Multi-source search (OpenAlex, Europe PMC, PubMed, Crossref, arXiv)
+[bold]1. search[/bold] - Multi-source search (OpenAlex, Europe PMC, PubMed, Crossref, arXiv)
   Usage:   rlib search [QUERY] [OPTIONS]   (QUERY optional if -a/--author is set)
   Filters: -s/--sources LIST   --scope SCOPE   --from-year/--to-year
            --from-date/--to-date   -v/--venue LIST   --no-preprints
@@ -40,7 +40,7 @@ MAIN_EPILOG = """\
     rlib search "microprotein" -a "Luis Pedro Coelho" --author-role last
     rlib search -a 0000-0002-9280-7885 --sort recent -n 10
 
-[bold]2. get[/bold] — Fetch verified metadata & abstracts for 1-15 identifiers
+[bold]2. get[/bold] - Fetch verified metadata & abstracts for 1-15 identifiers
   Usage:   rlib get <ID> [ID ...] [--output full|compact] [-f FORMAT]
   IDs:     DOI (10.1038/...), PMID (pmid:12345 / 12345),
            OpenAlex (W12345 / openalex:W12345), arXiv (2401.12345)
@@ -48,7 +48,7 @@ MAIN_EPILOG = """\
     rlib get 10.1038/s41586-024-01234-5 arxiv:2401.12345 pmid:12345678
     rlib get 10.1093/bioinformatics/btr275 -f bibtex
 
-[bold]3. related[/bold] — References (outgoing) & citing works (incoming) via OpenAlex
+[bold]3. related[/bold] - References (outgoing) & citing works (incoming) via OpenAlex
   Usage:   rlib related <ID> [-d both|references|citations]
                              [--sort citations|recent] [--from-year YEAR]
                              [-n 1..100] [--abstract] [-f FORMAT]
@@ -56,7 +56,7 @@ MAIN_EPILOG = """\
     rlib related 10.1038/s41586-021-03819-2 -d citations --sort recent -n 20
     rlib related arxiv:2401.12345 -d references --from-year 2022 -f markdown
 
-[bold]4. track venues[/bold] — Recent journal articles by journal name, slug, or ISSN
+[bold]4. track venues[/bold] - Recent journal articles by journal name, slug, or ISSN
   Usage:   rlib track venues [-v NAME|SLUG|ISSN] [-q QUERY]
                              [--days N | --from-date/--to-date YYYY-MM-DD]
                              [--all-types] [-n 1..100 (default 20)] [-f FORMAT]
@@ -64,7 +64,7 @@ MAIN_EPILOG = """\
     rlib track venues -v "Nature,Science,Bioinformatics" --days 7
     rlib track venues -v "Nature Methods" -v "Cell Genomics" -q "protein"
 
-[bold]5. track preprints[/bold] — Recent arXiv, bioRxiv, and medRxiv preprints
+[bold]5. track preprints[/bold] - Recent arXiv, bioRxiv, and medRxiv preprints
   Usage:   rlib track preprints [-q QUERY] [-s arxiv,biorxiv,medrxiv]
                                 [-c/--category CAT] [--days N]
                                 [--from-date/--to-date] [-n 20] [-f FORMAT]
@@ -72,7 +72,7 @@ MAIN_EPILOG = """\
     rlib track preprints -q "small ORF" -s arxiv,biorxiv --days 7
     rlib track preprints -c cs.LG,cs.AI -s arxiv --days 3
 
-[bold]6. watch / track watchlist[/bold] — Watch custom journals or a watchlists.yml preset
+[bold]6. watch / track watchlist[/bold] - Watch custom journals or a watchlists.yml preset
   Usage:   rlib watch -v "Nature,Bioinformatics,Cell Genomics" [-q QUERY] [--days N]
            rlib watch <NAME> [-v OVERRIDE_VENUES] [--days N] [-n LIMIT] [-f FORMAT]
   Examples:
@@ -80,7 +80,7 @@ MAIN_EPILOG = """\
     rlib watch ai-agents --days 7
     rlib watch computational-biology -v "Nature,Science" -f markdown
 
-[bold]7. mcp[/bold] — Connect ResearchLib MCP to Claude Code, Codex, Antigravity (agy), Cursor, or Claude Desktop
+[bold]7. mcp[/bold] - Connect ResearchLib MCP to Claude Code, Codex, Antigravity (agy), Cursor, or Claude Desktop
   Usage:   rlib mcp install [CLIENT] [--all] [--dry-run]
            rlib mcp uninstall CLIENT [--dry-run]
            rlib mcp config [CLIENT]
@@ -93,7 +93,7 @@ MAIN_EPILOG = """\
     rlib mcp install agy
     rlib mcp prompt
 
-[bold]8. setup / lang / venues / watchlists / doctor / interactive[/bold] — Configure API keys, language, inspect config, or launch wizard
+[bold]8. setup / lang / venues / watchlists / doctor / interactive[/bold] - Configure API keys, language, inspect config, or launch wizard
   Usage:   rlib               (launches interactive wizard in a terminal)
            rlib interactive   (explicitly launch interactive wizard)
            rlib lang [en|zh]  (view or set default CLI language; override once via --lang zh|en)
@@ -104,10 +104,10 @@ MAIN_EPILOG = """\
            rlib doctor [-f text|json]
 
 [bold cyan]Config & Environment[/bold cyan]
-  • Config lookup: RESEARCHLIB_CONFIG -> ./config/ -> ~/.config/researchlib/
-  • API keys & email (shared by CLI and MCP): run `rlib setup` (saves to ~/.config/researchlib/.env)
+  - Config lookup: RESEARCHLIB_CONFIG -> ./config/ -> ~/.config/researchlib/
+  - API keys & email (shared by CLI and MCP): run `rlib setup` (saves to ~/.config/researchlib/.env)
     OPENALEX_API_KEY, CONTACT_EMAIL, NCBI_API_KEY, RESEARCHLIB_LANG, RESEARCHLIB_NO_PROGRESS
-  • Run `rlib <cmd> --help` (e.g. `rlib search --help`) for every option.
+  - Run `rlib <cmd> --help` (e.g. `rlib search --help`) for every option.
 """
 
 TRACK_EPILOG = """\
@@ -1681,3 +1681,34 @@ def doctor_cmd(
             suffix = f" ({spec['url']})" if spec["url"] else ""
             _echo(f"- {spec['key']}: {spec['benefit']}{suffix}", fg=typer.colors.YELLOW, indent="  ")
         _echo("Run `rlib setup` to configure once for both CLI and MCP.", fg=typer.colors.CYAN, indent="  ")
+
+
+def _ensure_safe_stdio() -> None:
+    """Prevent UnicodeEncodeError on legacy Windows codepages (e.g. GBK/CP1252)."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if not callable(reconfigure):
+            continue
+        encoding = (getattr(stream, "encoding", None) or "").lower()
+        if "utf" in encoding:
+            continue
+        try:
+            is_tty = bool(getattr(stream, "isatty", lambda: False)())
+            if is_tty:
+                reconfigure(errors="replace")
+            else:
+                reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, OSError, ValueError):
+            try:
+                reconfigure(errors="replace")
+            except (AttributeError, OSError, ValueError):
+                pass
+
+
+def main() -> None:
+    _ensure_safe_stdio()
+    app()
+
+
+if __name__ == "__main__":
+    main()

@@ -717,3 +717,52 @@ def test_cli_get_warnings_are_human_readable():
     assert "Warning [openalex]: rate limited" in res.output
     assert "['10.1000/missing'" not in res.output
 
+
+def test_cli_epilogs_encode_cleanly_on_legacy_windows_codepages():
+    for text in (cli.MAIN_EPILOG, cli.TRACK_EPILOG, cli.MCP_EPILOG, cli.WATCHLISTS_EPILOG):
+        for enc in ("ascii", "gbk", "cp1252", "cp437"):
+            text.encode(enc)
+
+
+def test_cli_help_succeeds_under_gbk_stdio():
+    import os
+    import subprocess
+    import sys
+
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "gbk"
+    env.pop("PYTHONUTF8", None)
+    proc = subprocess.run(
+        [sys.executable, "-c", "import sys; from researchlib.cli import main; sys.argv = ['rlib', '--help']; main()"],
+        env=env,
+        capture_output=True,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+
+
+def test_ensure_safe_stdio_handles_tty_and_redirected_streams():
+    calls: list[tuple[str, dict]] = []
+
+    class FakeStream:
+        def __init__(self, name: str, encoding: str, is_tty: bool):
+            self._name = name
+            self.encoding = encoding
+            self._is_tty = is_tty
+
+        def isatty(self) -> bool:
+            return self._is_tty
+
+        def reconfigure(self, **kwargs):
+            calls.append((self._name, kwargs))
+
+    out_redirected = FakeStream("stdout", "gbk", False)
+    err_tty = FakeStream("stderr", "gbk", True)
+    with patch.object(cli.sys, "stdout", out_redirected), patch.object(cli.sys, "stderr", err_tty):
+        cli._ensure_safe_stdio()
+
+    assert calls == [
+        ("stdout", {"encoding": "utf-8", "errors": "replace"}),
+        ("stderr", {"errors": "replace"}),
+    ]
+
+

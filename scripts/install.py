@@ -305,10 +305,14 @@ def build(release):
         tool_path = _venv_tool(release, tool)
         if not tool_path.is_file() or (not _is_windows() and not os.access(tool_path, os.X_OK)):
             sys.exit(f"Missing executable: {tool}")
+    smoke_env = dict(os.environ)
+    smoke_env.setdefault("PYTHONUTF8", "1")
+    smoke_env.setdefault("PYTHONIOENCODING", "utf-8")
     subprocess.run(
         [str(_venv_tool(release, "rlib")), "--help"],
         cwd=str(release),
         stdout=subprocess.DEVNULL,
+        env=smoke_env,
         check=True,
     )
 

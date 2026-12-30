@@ -195,6 +195,42 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue(any(c[0] == "/usr/local/bin/uv" for c in calls))
         self.assertTrue(any(c[:3] == ["/usr/bin/python3", "-m", "venv"] for c in calls))
 
+    def test_build_smoke_test_sets_utf8_env(self):
+        release = self.home / "release-utf8"
+        release.mkdir(parents=True)
+        bin_dir = self.installer._venv_bin_dir(release)
+        help_kwargs: list[dict] = []
+
+        def fake_run(cmd, **kwargs):
+            if cmd[0] == "git":
+                (release / "src").mkdir(exist_ok=True)
+            elif cmd[:3] == ["/usr/bin/python3", "-m", "venv"]:
+                bin_dir.mkdir(exist_ok=True)
+                for p in (
+                    self.installer._venv_python(release),
+                    self.installer._venv_tool(release, "rlib"),
+                    self.installer._venv_tool(release, "rlib-mcp"),
+                ):
+                    p.touch()
+                    if os.name == "posix":
+                        p.chmod(p.stat().st_mode | stat.S_IXUSR)
+                (release / "pyvenv.cfg").touch()
+            elif len(cmd) == 2 and cmd[1] == "--help":
+                help_kwargs.append(kwargs)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with (
+            patch.object(self.installer, "_find_uv", return_value=None),
+            patch.object(self.installer, "_find_python311", return_value=("/usr/bin/python3", (3, 12))),
+            patch.object(self.installer.subprocess, "run", side_effect=fake_run),
+        ):
+            self.installer.build(release)
+
+        self.assertEqual(len(help_kwargs), 1)
+        env = help_kwargs[0].get("env") or {}
+        self.assertEqual(env.get("PYTHONUTF8"), "1")
+        self.assertEqual(env.get("PYTHONIOENCODING"), "utf-8")
+
     def test_failed_build_rolls_back_and_preserves_previous_release(self):
         self.root.mkdir(parents=True)
         self.bin.mkdir(parents=True)
