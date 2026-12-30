@@ -6,7 +6,7 @@
 
 - `src/researchlib/app.py` — Core stateless application facade (`ResearchLibApp`) shared by MCP and CLI (no MCP SDK dependency).
 - `src/researchlib/mcp_server.py` — Thin MCP stdio server (`rlib-mcp`) registering the 8 public MCP tools over `app.py`.
-- `src/researchlib/cli.py`, `interactive.py`, `formatting.py`, `progress.py` — Typer CLI (`rlib`: `text`, `markdown`, `bibtex`, `json`), TTY wizard (`questionary`), `rlib setup`/`doctor`, and live completion-order progress.
+- `src/researchlib/cli.py`, `interactive.py`, `i18n.py`, `formatting.py`, `progress.py` — Typer CLI (`rlib`: `text`, `markdown`, `bibtex`, `json`), bilingual `en`/`zh` localization (`rlib lang`, `--lang`, first-launch interactive language picker persisted to `RESEARCHLIB_LANG` in `.env`), TTY wizard (`questionary`), `rlib setup`/`doctor`, and live completion-order progress.
 - `src/researchlib/mcp_clients.py` — MCP client auto-configuration (`rlib mcp install/uninstall/config/prompt/status/serve`) for `claude-code`, `codex`, `agy`, `cursor`, and `claude-desktop`.
 - `src/researchlib/maintenance.py`, `scripts/install.py` — Cross-platform zero-sudo installer, `rlib --version`, `rlib update`, and `rlib uninstall` scoped to website-installer releases.
 - `src/researchlib/service.py`, `query.py` — Multi-source search orchestration, provider-aware query compilation, date/author/venue/preprint filtering, and coverage reporting.
@@ -38,7 +38,7 @@
 - Scores are relative ranking signals, never calibrated probabilities. Explicit `sort="relevance"` uses only query-aware Boolean AST topic relevance (`T`) and multi-source rank consensus (`R`).
 - `sort="balanced"` ranks within topic tiers using `0.45*T + 0.20*C + 0.15*J + 0.15*F + 0.05*R` (configurable in `config/default.yaml`), caps preprints at `ceil(limit * 0.10)` per tier under `preprint_policy="auto"` (relaxed for `preprint_policy="unrestricted"`, arXiv-only, or explicit `venue="arXiv"`), and may use OpenAlex `rerank=true` (quick), `search.semantic` + recent branches (deep), and one batched `/sources` `2yr_mean_citedness` lookup with local fallback.
 - Unified responses report `status` (`ok`, `partial`, `error`, `not_found`, `invalid`), `has_more`, and sanitized per-source `failures`.
-- CLI progress follows completion order; merge precedence follows provider registration order with identifiers breaking ties. `search --explain` is text-only; `watch NAME --preview` validates presets offline; `rlib watchlists add/show/remove/path` and `rlib watch --save` manage user presets with overwrite confirmation.
+- CLI progress follows completion order; merge precedence follows provider registration order with identifiers breaking ties. `search --explain` is text-only; `watch NAME --preview` validates presets offline; `rlib watchlists add/show/remove/path` and `rlib watch --save` manage user presets with overwrite confirmation; `rlib lang [en|zh]` and `--lang` control human-facing CLI/interactive language without altering machine formats (`json`/`bibtex`/`markdown`) or MCP schemas.
 
 ## Constraints
 

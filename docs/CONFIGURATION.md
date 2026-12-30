@@ -1,5 +1,7 @@
 # Configuration Guide
 
+English · [中文](CONFIGURATION_ZH.md) · [CLI](CLI.md) · [MCP](MCP.md)
+
 ResearchLib resolves configuration files in this order so `rlib` and `rlib-mcp` work from **any working directory**:
 
 1. Explicit path / `RESEARCHLIB_CONFIG`
@@ -19,6 +21,7 @@ Run `rlib setup` to save credentials to `~/.config/researchlib/.env` (`0600` per
 OPENALEX_API_KEY=                # free at https://openalex.org/settings/api
 CONTACT_EMAIL=you@example.org    # enters Crossref Polite Pool (much faster)
 NCBI_API_KEY=                    # free at https://account.ncbi.nlm.nih.gov/settings/
+RESEARCHLIB_LANG=en              # CLI & interactive language: en or zh (set via `rlib lang`)
 RESEARCHLIB_CONFIG=              # optional explicit config YAML path
 RESEARCHLIB_CONFIG_DIR=~/.config/researchlib
 RESEARCHLIB_NO_PROGRESS=         # set to 1 to disable interactive terminal spinner

@@ -1,5 +1,7 @@
 # ResearchLib MCP Server Guide
 
+English · [中文](MCP_ZH.md) · [CLI](CLI.md) · [Configuration](CONFIGURATION.md)
+
 ResearchLib runs as a local **stdio MCP server** (`rlib-mcp` or `rlib mcp serve`). It shares `~/.config/researchlib/.env` and `~/.config/researchlib/` configuration automatically with the `rlib` CLI.
 
 ## Automatic Client Setup (Recommended)

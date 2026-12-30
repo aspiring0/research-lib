@@ -1,6 +1,16 @@
 import pytest
 
+from researchlib import i18n
 from researchlib.config import HTTPSettings
+
+
+@pytest.fixture(autouse=True)
+def _isolate_i18n_state(monkeypatch):
+    """Default tests to English and prevent host .env or cross-test lang leakage."""
+    monkeypatch.setenv("RESEARCHLIB_LANG", "en")
+    i18n.reset_lang()
+    yield
+    i18n.reset_lang()
 
 
 @pytest.fixture

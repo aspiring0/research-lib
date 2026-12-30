@@ -13,10 +13,11 @@ from typing import Any
 
 import typer
 
-from . import __version__, maintenance, mcp_clients
+from . import __version__, i18n, maintenance, mcp_clients
 from . import app as api
 from .config import ENV_KEY_SPECS, load_dotenv, read_env_file, save_env_values, user_env_path
 from .formatting import format_bibtex, format_markdown
+from .i18n import t
 from .progress import TerminalProgress
 
 MAIN_EPILOG = """\
@@ -92,9 +93,10 @@ MAIN_EPILOG = """\
     rlib mcp install agy
     rlib mcp prompt
 
-[bold]8. setup / venues / watchlists / doctor / interactive[/bold] — Configure API keys, inspect config, or launch wizard
+[bold]8. setup / lang / venues / watchlists / doctor / interactive[/bold] — Configure API keys, language, inspect config, or launch wizard
   Usage:   rlib               (launches interactive wizard in a terminal)
            rlib interactive   (explicitly launch interactive wizard)
+           rlib lang [en|zh]  (view or set default CLI language; override once via --lang zh|en)
            rlib setup         (configure OPENALEX_API_KEY, CONTACT_EMAIL, NCBI_API_KEY)
            rlib venues [-f text|json]
            rlib watchlists [-f text|json]
@@ -104,7 +106,7 @@ MAIN_EPILOG = """\
 [bold cyan]Config & Environment[/bold cyan]
   • Config lookup: RESEARCHLIB_CONFIG -> ./config/ -> ~/.config/researchlib/
   • API keys & email (shared by CLI and MCP): run `rlib setup` (saves to ~/.config/researchlib/.env)
-    OPENALEX_API_KEY, CONTACT_EMAIL, NCBI_API_KEY, RESEARCHLIB_NO_PROGRESS
+    OPENALEX_API_KEY, CONTACT_EMAIL, NCBI_API_KEY, RESEARCHLIB_LANG, RESEARCHLIB_NO_PROGRESS
   • Run `rlib <cmd> --help` (e.g. `rlib search --help`) for every option.
 """
 
@@ -175,17 +177,33 @@ def _is_interactive_tty() -> bool:
 def main_callback(
     ctx: typer.Context,
     version: bool = typer.Option(False, "--version", is_eager=True, help="Show the installed version."),
+    lang: str | None = typer.Option(
+        None,
+        "--lang",
+        "-L",
+        help="Override CLI display language for this run: en or zh.",
+    ),
 ) -> None:
     """Launch interactive mode when run with no subcommand in a TTY; otherwise show help."""
     if version:
         typer.echo(f"ResearchLib {__version__}")
         raise typer.Exit()
+    load_dotenv()
+    explicit_lang: str | None = None
+    if lang is not None:
+        normalized = i18n.normalize_lang(lang)
+        if normalized is None:
+            raise typer.BadParameter(t("lang.unsupported", value=lang))
+        explicit_lang = i18n.set_lang(normalized)
+    else:
+        i18n.reset_lang()
+    ctx.obj = {"lang": explicit_lang}
     if ctx.invoked_subcommand is not None:
         return
     if _is_interactive_tty():
         from .interactive import run_interactive
 
-        run_interactive()
+        run_interactive(lang=explicit_lang)
         return
     typer.echo(ctx.get_help())
 
@@ -210,17 +228,18 @@ def uninstall_cmd(
 ) -> None:
     """Remove managed releases and both commands. Stop MCP clients first."""
     if purge:
-        typer.confirm("Delete ~/.config/researchlib including keys and watchlists?", abort=True)
+        typer.confirm(t("cli.confirm_purge"), abort=True)
     _manage(purge=purge)
-    typer.echo("ResearchLib removed.")
+    typer.echo(t("cli.removed"))
 
 
 @app.command("interactive")
-def interactive_cmd() -> None:
+def interactive_cmd(ctx: typer.Context) -> None:
     """Launch the guided interactive literature discovery wizard."""
     from .interactive import run_interactive
 
-    run_interactive()
+    explicit_lang = ctx.obj.get("lang") if isinstance(ctx.obj, dict) else None
+    run_interactive(lang=explicit_lang)
 
 
 class Mode(str, Enum):
@@ -286,6 +305,60 @@ class Format(str, Enum):
 class SimpleFormat(str, Enum):
     text = "text"
     json = "json"
+
+
+@app.command("lang")
+def lang_cmd(
+    language: str | None = typer.Argument(
+        None,
+        help="Language to set as default: en (English) or zh (Simplified Chinese). Omit to show current language.",
+    ),
+    format: SimpleFormat = typer.Option(SimpleFormat.text, "--format", "-f", help="Output format: text or json."),
+) -> None:
+    """Inspect or change the default CLI & interactive display language (en / zh)."""
+    env_path = user_env_path()
+    if language is None:
+        active = i18n.get_lang()
+        file_vals = read_env_file(env_path)
+        saved_in_file = i18n.normalize_lang(file_vals.get(i18n.LANG_ENV_KEY)) is not None
+        from_env = i18n.normalize_lang(os.getenv(i18n.LANG_ENV_KEY)) is not None
+        if format == SimpleFormat.json:
+            typer.echo(json.dumps({
+                "lang": active,
+                "label": i18n.lang_display_name(active),
+                "saved": saved_in_file,
+                "env_path": str(env_path),
+            }, ensure_ascii=False))
+            return
+        if saved_in_file:
+            source = t("lang.source_saved", path=env_path)
+        elif from_env:
+            source = t("lang.source_env")
+        else:
+            source = t("lang.source_default")
+        _echo(
+            t("lang.current", label=i18n.lang_display_name(active), code=active, source=source),
+            fg=typer.colors.CYAN,
+        )
+        _echo(t("lang.usage_hint"), fg=typer.colors.BRIGHT_BLACK)
+        return
+
+    normalized = i18n.normalize_lang(language)
+    if normalized is None:
+        raise typer.BadParameter(t("lang.unsupported", value=language))
+    saved_path = i18n.save_lang(normalized, env_path)
+    if format == SimpleFormat.json:
+        typer.echo(json.dumps({
+            "lang": normalized,
+            "label": i18n.lang_display_name(normalized),
+            "saved": True,
+            "env_path": str(saved_path),
+        }, ensure_ascii=False))
+        return
+    _echo(
+        t("lang.saved", label=i18n.lang_display_name(normalized), code=normalized, path=saved_path),
+        fg=typer.colors.GREEN,
+    )
 
 
 def _split_csv(values: list[str] | None) -> list[str] | None:
@@ -356,7 +429,7 @@ def _summary(data: dict[str, Any], prefix: str = "") -> None:
     )
     _echo("-" * min(shutil.get_terminal_size(fallback=(100, 24)).columns, 72), fg=typer.colors.BRIGHT_BLACK)
     for source, message in failures.items():
-        _echo(f"Warning [{source}]: {message}", fg=typer.colors.YELLOW, indent="  ")
+        _echo(t("common.warning_source", source=source, message=message), fg=typer.colors.YELLOW, indent="  ")
     if failures and not any("rlib setup" in str(msg) for msg in failures.values()):
         missing_tips: list[str] = []
         failed_keys = " ".join(failures).lower()
@@ -368,7 +441,7 @@ def _summary(data: dict[str, Any], prefix: str = "") -> None:
             missing_tips.append("CONTACT_EMAIL")
         if missing_tips:
             _echo(
-                f"Tip: run 'rlib setup' to configure {' / '.join(missing_tips)} for faster, reliable searches.",
+                t("cli.tip_setup_keys", keys=" / ".join(missing_tips)),
                 fg=typer.colors.YELLOW,
                 indent="  ",
             )
@@ -380,7 +453,7 @@ def _author_line(paper: dict[str, Any]) -> str | None:
         names = [a["name"] if isinstance(a, dict) else str(a) for a in authors if a]
         if len(names) <= 3:
             return ", ".join(names)
-        return f"{names[0]} et al. ({len(names)} authors)"
+        return t("common.authors_et_al", first=names[0], count=len(names))
     return paper.get("first_author")
 
 
@@ -394,7 +467,7 @@ def _paper(
 ) -> None:
     prefix = f"{number}. "
     _echo(
-        f"{prefix}{paper.get('title') or '[untitled]'}",
+        f"{prefix}{paper.get('title') or t('common.untitled')}",
         fg=typer.colors.CYAN,
         bold=True,
         subsequent_indent=" " * len(prefix),
@@ -408,7 +481,7 @@ def _paper(
     when = paper.get("published_date") or (str(paper["year"]) if paper.get("year") else "-")
     meta_parts.append(when)
     if paper.get("citation_count") is not None:
-        meta_parts.append(f"citations: {paper['citation_count']}")
+        meta_parts.append(t("cli.citations", count=paper["citation_count"]))
     _echo(" · ".join(meta_parts), indent="   ")
 
     ids = []
@@ -428,34 +501,34 @@ def _paper(
         _echo(f"URL: {url}", indent="   ")
 
     origins = sources if sources is not None else (paper.get("sources") or ([paper["source"]] if paper.get("source") else []))
-    tail = f"Sources: {', '.join(origins)}" if origins else ""
+    tail = t("cli.sources", sources=", ".join(origins)) if origins else ""
     if score is not None:
-        tail += f"{' | ' if tail else ''}score: {score:.4f}"
+        tail += f"{' | ' if tail else ''}{t('cli.score', score=score)}"
     if tail:
         _echo(tail, indent="   ")
 
     if abstract:
         if paper.get("abstract"):
-            _echo("Abstract:", fg=typer.colors.BRIGHT_BLACK, indent="   ")
+            _echo(t("cli.abstract_label"), fg=typer.colors.BRIGHT_BLACK, indent="   ")
             _echo(paper["abstract"], indent="   ")
         else:
-            _echo("Abstract: [unavailable]", fg=typer.colors.BRIGHT_BLACK, indent="   ")
+            _echo(t("cli.abstract_unavailable"), fg=typer.colors.BRIGHT_BLACK, indent="   ")
     typer.echo()
 
 
 def _render_get_warnings(data: dict[str, Any]) -> None:
     if data.get("invalid"):
-        _echo(f"Invalid IDs: {', '.join(str(x) for x in data['invalid'])}", fg=typer.colors.RED)
+        _echo(t("cli.invalid_ids", ids=", ".join(str(x) for x in data["invalid"])), fg=typer.colors.RED)
     if data.get("not_found"):
-        _echo(f"Not found: {', '.join(str(x) for x in data['not_found'])}", fg=typer.colors.YELLOW)
+        _echo(t("cli.not_found", ids=", ".join(str(x) for x in data["not_found"])), fg=typer.colors.YELLOW)
     if data.get("unresolved"):
-        _echo(f"Unresolved IDs: {', '.join(str(x) for x in data['unresolved'])}", fg=typer.colors.YELLOW)
+        _echo(t("cli.unresolved_ids", ids=", ".join(str(x) for x in data["unresolved"])), fg=typer.colors.YELLOW)
     failures = data.get("failures") or {}
     if isinstance(failures, dict):
         for source, message in failures.items():
-            _echo(f"Warning [{source}]: {message}", fg=typer.colors.RED, indent="  ")
+            _echo(t("common.warning_source", source=source, message=message), fg=typer.colors.RED, indent="  ")
     elif failures:
-        _echo(f"Failures: {failures}", fg=typer.colors.RED)
+        _echo(t("cli.failures", failures=failures), fg=typer.colors.RED)
 
 
 def _emit_list(
@@ -477,10 +550,10 @@ def _emit_list(
         return
     _summary(data, prefix=summary_prefix)
     if not results:
-        _echo("No matching papers found.", fg=typer.colors.YELLOW)
+        _echo(t("cli.no_matching_papers"), fg=typer.colors.YELLOW)
         if data.get("window_start") and data.get("status") != "error":
             _echo(
-                "Tip: try expanding the date window (e.g. --days 30) or broadening filters.",
+                t("cli.tip_expand_window"),
                 fg=typer.colors.BRIGHT_BLACK,
             )
         return
@@ -568,7 +641,7 @@ def search(
         venue=_split_csv(venue), include_preprints=not no_preprints,
         preprint_policy=preprint_policy.value,
     )
-    label = f"Searching for '{query}'..." if query else f"Searching papers by {', '.join(authors or [])}..."
+    label = t("prog.searching_query", query=query) if query else t("prog.searching_author", authors=", ".join(authors or []))
     with TerminalProgress(label) as progress:
         data = api.search_papers(
             **params, output=effective_output.value,
@@ -589,14 +662,14 @@ def search(
             from .ranking import matched_title_terms
 
             ordering = {
-                "balanced": "Topic tier first, then balanced score (T/C/J/F/R; relative ranking signal) with preprint policy.",
-                "recent": "Newest publication first, then topic relevance.",
-                "citations": "Highest citation count first, then topic relevance.",
-                "relevance": "Topic relevance (T) and multi-source reciprocal ranks (R). Citations, journal, age, and preprint cap are ignored.",
+                "balanced": t("cli.explain_order_balanced"),
+                "recent": t("cli.explain_order_recent"),
+                "citations": t("cli.explain_order_citations"),
+                "relevance": t("cli.explain_order_relevance"),
             }
-            _echo(f"Sort ({data['sort']}): {ordering.get(data['sort'], data['sort'])}")
+            _echo(t("cli.sort_explain", sort=data["sort"], desc=ordering.get(data["sort"], data["sort"])))
             for note in data.get("ranking_notes") or []:
-                _echo(f"Note: {note}", fg=typer.colors.YELLOW)
+                _echo(t("cli.explain_note", note=note), fg=typer.colors.YELLOW)
             for index, hit in enumerate(data["results"], 1):
                 terms = matched_title_terms(query or "", hit["paper"]["title"])
                 ranks = ", ".join(f"{key} #{rank}" for key, rank in hit["source_ranks"].items())
@@ -622,11 +695,16 @@ def search(
                 if bd.get("metadata_insufficient"):
                     parts.append("metadata_insufficient")
                 _echo(
-                    f"{index}. Title matches: {', '.join(terms) or 'none'} | "
-                    f"Source ranks: {ranks or 'unavailable'} | "
-                    f"Keyword: {hit['keyword_score']} | BM25: {hit['bm25_score']}"
+                    t(
+                        "cli.explain_line",
+                        index=index,
+                        terms=", ".join(terms) or t("cli.explain_none"),
+                        ranks=ranks or t("cli.explain_unavailable"),
+                        kw=hit["keyword_score"],
+                        bm25=hit["bm25_score"],
+                    )
                 )
-                _echo(f"   Signals: {' | '.join(parts)}", fg=typer.colors.BRIGHT_BLACK)
+                _echo(t("cli.explain_signals", signals=" | ".join(parts)), fg=typer.colors.BRIGHT_BLACK)
 
 
 @app.command(
@@ -646,7 +724,7 @@ def get_papers(
     format: Format = typer.Option(Format.text, "--format", "-f", help="Output format: text, markdown, bibtex, or json."),
 ) -> None:
     """Fetch verified metadata and available abstracts for 1-15 identifiers."""
-    with TerminalProgress(f"Fetching {len(identifiers)} identifier(s)...") as progress:
+    with TerminalProgress(t("prog.fetching_ids", count=len(identifiers))) as progress:
         data = api.get_papers(
             identifiers,
             output=output.value,
@@ -693,7 +771,7 @@ def related_papers(
 ) -> None:
     """Find outgoing references and/or incoming citing papers via OpenAlex."""
     effective_output = Output.full if (abstract or format == Format.bibtex) else output
-    with TerminalProgress(f"Fetching related papers for {identifier}...") as progress:
+    with TerminalProgress(t("prog.fetching_related", identifier=identifier)) as progress:
         data = api.get_related_papers(
             identifier,
             direction=direction.value,
@@ -727,7 +805,7 @@ def related_papers(
         ),
     )
     if data.get("paper"):
-        _echo(f"Target: {data['paper'].get('title')}", fg=typer.colors.CYAN, bold=True)
+        _echo(t("cli.target_paper", title=data["paper"].get("title")), fg=typer.colors.CYAN, bold=True)
         typer.echo()
     for relation in ("references", "citations"):
         branch = data.get(relation)
@@ -742,7 +820,7 @@ def related_papers(
         for number, paper in enumerate(branch["results"], 1):
             _paper(paper, number, abstract=abstract or output == Output.full)
     for source, message in data["failures"].items():
-        _echo(f"Warning [{source}]: {message}", fg=typer.colors.YELLOW, indent="  ")
+        _echo(t("common.warning_source", source=source, message=message), fg=typer.colors.YELLOW, indent="  ")
 
 
 @track_app.command(
@@ -775,7 +853,7 @@ def track_venues_cmd(
 ) -> None:
     """Track recent papers from any journal names, configured shortcuts, or raw ISSNs."""
     effective_output = Output.full if (abstract or format == Format.bibtex) else output
-    with TerminalProgress("Tracking journals...") as progress:
+    with TerminalProgress(t("prog.tracking_venues")) as progress:
         data = api.track_venues(
             days=days,
             venues=_split_csv(venue),
@@ -830,7 +908,7 @@ def track_preprints_cmd(
 ) -> None:
     """Track recent preprints from arXiv, bioRxiv, and medRxiv."""
     effective_output = Output.full if (abstract or format == Format.bibtex) else output
-    with TerminalProgress("Tracking preprints...") as progress:
+    with TerminalProgress(t("prog.tracking_preprints")) as progress:
         data = api.track_preprints(
             days=days,
             query=query,
@@ -895,7 +973,7 @@ def _run_watchlist(
                     typer.echo(f"Categories: {', '.join(plan['categories'])}")
         return
     effective_output = Output.full if (abstract or fmt == Format.bibtex) else output
-    with TerminalProgress(f"Running watchlist '{name}'...") as progress:
+    with TerminalProgress(t("prog.running_watchlist", name=name)) as progress:
         data = api.track_watchlist(
             name,
             venues=venues,
@@ -1016,7 +1094,7 @@ def watch_cmd(
                 fg=typer.colors.GREEN,
             )
     effective_output = Output.full if (abstract or format == Format.bibtex) else output
-    with TerminalProgress("Tracking journals...") as progress:
+    with TerminalProgress(t("prog.tracking_venues")) as progress:
         data = api.track_venues(
             days=days if days is not None else 7,
             venues=venue_list,
@@ -1325,14 +1403,16 @@ def setup_cmd(
     valid_keys = {spec["key"] for spec in ENV_KEY_SPECS}
 
     if show:
-        _echo(f"Env file: {env_path} ({'exists' if env_path.exists() else 'not created yet'})", fg=typer.colors.CYAN)
+        state_str = t("setup.cli_exists") if env_path.exists() else t("setup.cli_not_created")
+        _echo(t("setup.cli_env_file", path=env_path, state=state_str), fg=typer.colors.CYAN)
         for spec in ENV_KEY_SPECS:
             key = spec["key"]
-            status = "set" if (key in file_vals or os.getenv(key)) else "unset"
-            color = typer.colors.GREEN if status == "set" else typer.colors.YELLOW
-            _echo(f"{key}: {status} — {spec['benefit']}", fg=color, indent="  ")
-            if status == "unset" and spec["url"]:
-                _echo(f"Get a free key: {spec['url']}", fg=typer.colors.BRIGHT_BLACK, indent="    ")
+            is_set = key in file_vals or bool(os.getenv(key))
+            status_label = t("common.set") if is_set else t("common.unset")
+            color = typer.colors.GREEN if is_set else typer.colors.YELLOW
+            _echo(f"{key}: {status_label} — {spec['benefit']}", fg=color, indent="  ")
+            if not is_set and spec["url"]:
+                _echo(t("setup.cli_get_free_key", url=spec["url"]), fg=typer.colors.BRIGHT_BLACK, indent="    ")
         return
 
     updates: dict[str, str | None] = {}
@@ -1349,22 +1429,22 @@ def setup_cmd(
         updates[key] = None
 
     if not updates:
-        _echo("ResearchLib API Key Setup", fg=typer.colors.CYAN, bold=True)
+        _echo(t("setup.cli_title"), fg=typer.colors.CYAN, bold=True)
         _echo(
-            f"Values are saved to {env_path} (mode 0600) and loaded automatically by both `rlib` and `rlib-mcp`.",
+            t("setup.cli_desc", path=env_path),
             fg=typer.colors.BRIGHT_BLACK,
         )
-        _echo("Press Enter to keep the current value, or enter '-' to clear a key.", fg=typer.colors.BRIGHT_BLACK)
+        _echo(t("setup.cli_hint"), fg=typer.colors.BRIGHT_BLACK)
         typer.echo()
         for spec in ENV_KEY_SPECS:
             key = spec["key"]
             is_set = bool(file_vals.get(key) or os.getenv(key))
-            status = "set" if is_set else "unset"
+            status = t("common.set") if is_set else t("common.unset")
             _echo(f"{spec['label']} ({key}) [{status}]", fg=typer.colors.CYAN, bold=True)
             _echo(spec["benefit"], indent="  ")
             if spec["url"]:
-                _echo(f"Free key: {spec['url']}", fg=typer.colors.BRIGHT_BLACK, indent="  ")
-            prompt_label = f"  {key} (Enter to keep)"
+                _echo(t("setup.cli_free_key", url=spec["url"]), fg=typer.colors.BRIGHT_BLACK, indent="  ")
+            prompt_label = f"  {t('setup.key_prompt', key=key).rstrip(':')}"
             raw = typer.prompt(
                 prompt_label,
                 default="",
@@ -1378,22 +1458,22 @@ def setup_cmd(
             typer.echo()
 
     if not updates:
-        _echo("No changes made.", fg=typer.colors.BRIGHT_BLACK)
+        _echo(t("common.no_changes"), fg=typer.colors.BRIGHT_BLACK)
         return
 
     saved_path = save_env_values(updates, env_path)
-    _echo(f"Saved configuration to {saved_path} (permissions 0600).", fg=typer.colors.GREEN)
+    _echo(t("setup.cli_saved", path=saved_path), fg=typer.colors.GREEN)
     summary = ", ".join(
         f"{spec['key']}={'set' if os.getenv(spec['key']) else 'unset'}"
         for spec in ENV_KEY_SPECS
     )
     _echo(f"env: {summary}", indent="  ")
     _echo(
-        "Next: run `rlib mcp install` to connect Claude Code, Codex, Antigravity (agy), or Cursor.",
+        t("setup.cli_next"),
         fg=typer.colors.BRIGHT_BLACK,
         indent="  ",
     )
-    _echo("Restart any running MCP clients so they pick up updated keys.", fg=typer.colors.BRIGHT_BLACK, indent="  ")
+    _echo(t("setup.cli_restart"), fg=typer.colors.BRIGHT_BLACK, indent="  ")
 
 
 @mcp_app.command("serve")
@@ -1592,11 +1672,11 @@ def doctor_cmd(
     if configured_clients:
         _echo(f"mcp clients: {', '.join(configured_clients)}", indent="  ")
     else:
-        _echo("mcp clients: none configured (run `rlib mcp install`)", fg=typer.colors.BRIGHT_BLACK, indent="  ")
+        _echo(t("cfg.mcp_none"), fg=typer.colors.BRIGHT_BLACK, indent="  ")
     missing = [spec for spec in ENV_KEY_SPECS if not data["env"].get(spec["key"])]
     if missing:
         typer.echo()
-        _echo("Recommended API keys / email not yet configured:", fg=typer.colors.YELLOW, bold=True)
+        _echo(t("cfg.recommended_missing"), fg=typer.colors.YELLOW, bold=True)
         for spec in missing:
             suffix = f" ({spec['url']})" if spec["url"] else ""
             _echo(f"- {spec['key']}: {spec['benefit']}{suffix}", fg=typer.colors.YELLOW, indent="  ")

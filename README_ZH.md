@@ -1,6 +1,6 @@
 # ResearchLib
 
-[English](README.md) · 中文 · [CLI](docs/CLI.md) · [MCP](docs/MCP.md)
+[English](README.md) · 中文 · [CLI](docs/CLI_ZH.md) · [MCP](docs/MCP_ZH.md)
 
 **在终端或 AI 助手里跨库查论文、追踪引用、跟进期刊和预印本。**
 
@@ -32,7 +32,7 @@ curl.exe -fsSL https://senmao.org/rlib.py | py -
 rlib search "protein language model" -n 5
 ```
 
-直接运行 `rlib` 可打开交互菜单。想知道论文为什么排在前面，可以在检索命令末尾加上 `--explain`。
+直接运行 `rlib` 可打开交互菜单（首次进入支持选择中文/英文，之后也可在主菜单切换，或通过 `rlib lang zh` / `rlib --lang zh` 设置）。想知道论文为什么排在前面，可以在检索命令末尾加上 `--explain`。
 
 ### 接入 AI 助手
 
@@ -78,4 +78,4 @@ rlib watch computational-biology --days 7 -f markdown
 - **如何配置 API？** 运行 `rlib setup`，可选填 OpenAlex 和 NCBI 的密钥，以及用于 Crossref 的联系邮箱。CLI 和 MCP 共用这份配置。
 - **本地会保存什么？** 响应只在内存中临时缓存。工具不保存检索历史，也不下载 PDF。你可以把选中的记录导出为 BibTeX、Markdown 或 JSON。
 
-[CLI 手册](docs/CLI.md) · [MCP 工具](docs/MCP.md) · [配置指南](docs/CONFIGURATION.md) · [排序与设计](docs/DESIGN.md) · [参与贡献](CONTRIBUTING.md) · [MIT 许可](LICENSE)
+[CLI 手册](docs/CLI_ZH.md) · [MCP 工具](docs/MCP_ZH.md) · [配置指南](docs/CONFIGURATION_ZH.md) · [排序与设计](docs/DESIGN.md) · [参与贡献](CONTRIBUTING.md) · [MIT 许可](LICENSE)

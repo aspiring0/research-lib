@@ -1,14 +1,25 @@
 # ResearchLib CLI Reference
 
+English · [中文](CLI_ZH.md) · [MCP](MCP.md) · [Configuration](CONFIGURATION.md)
+
 The `rlib` CLI sits directly on top of the core application facade (independent of the MCP SDK) and supports **`--format text|markdown|bibtex|json`**. In interactive terminals, networked commands show a live per-source spinner on `stderr` (cleared before output prints; disable with `RESEARCHLIB_NO_PROGRESS=1`).
 
-## Interactive Mode
+## Interactive Mode & Language Selection
 
 Run `rlib` with no arguments in a terminal (or `rlib interactive`) to launch the guided menu wizard:
 
 ```bash
 rlib              # launches interactive mode in a TTY (prints help when piped)
 rlib interactive  # explicitly launch interactive mode
+```
+
+On first launch (when `RESEARCHLIB_LANG` is unset), interactive mode prompts you to choose **English** or **中文 (简体)** and saves your choice to `~/.config/researchlib/.env`. You can switch languages at any time from the interactive main menu (`Language / 语言`) or via CLI:
+
+```bash
+rlib lang                    # show current language and where it is configured
+rlib lang zh                 # set Simplified Chinese as default
+rlib lang en                 # set English as default
+rlib --lang zh search "CRISPR" -n 5   # override language for one run
 ```
 
 In interactive mode you can search by keyword/author, pick presets from `watchlists.yml`, watch journals from `venues.yml`, inspect abstracts, explore citations, configure API keys (`rlib setup`), and copy the printed `CLI: rlib ...` command for scripting.
@@ -132,6 +143,7 @@ rlib track preprints -c cs.LG,cs.AI -s arxiv --days 3 -n 25
 ```bash
 rlib setup                       # interactive API key & email wizard (~/.config/researchlib/.env)
 rlib setup --show                # check key status without printing secrets
+rlib lang [en|zh]                # inspect or set default CLI language (en / zh)
 rlib mcp install                 # interactive picker for detected AI clients
 rlib mcp install claude-code     # connect Claude Code
 rlib mcp install codex           # connect Codex

@@ -24,6 +24,17 @@ from researchlib.interactive import (
 runner = CliRunner()
 
 
+@pytest.fixture(autouse=True)
+def _isolate_interactive_lang(monkeypatch, tmp_path):
+    """Isolate config dir and default interactive tests to English unless overridden."""
+    monkeypatch.setenv("RESEARCHLIB_CONFIG_DIR", str(tmp_path / "rlib_cfg"))
+    monkeypatch.setenv("RESEARCHLIB_LANG", "en")
+    from researchlib import i18n
+    i18n.reset_lang()
+    yield
+    i18n.reset_lang()
+
+
 class ScriptedPrompter:
     """Deterministic test prompter feeding scripted answers in order."""
 
@@ -674,4 +685,53 @@ def test_interactive_empty_track_venues_offers_rerun(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert calls == [7, 30]
     assert "New Cell Paper" in out
+
+
+def test_interactive_first_launch_language_picker_and_zh_flow(monkeypatch, tmp_path, capsys, mocked_api):
+    from researchlib import i18n
+
+    monkeypatch.setenv("RESEARCHLIB_CONFIG_DIR", str(tmp_path / "first_launch"))
+    monkeypatch.delenv("RESEARCHLIB_LANG", raising=False)
+    i18n.reset_lang()
+
+    prompter = ScriptedPrompter([
+        "zh",                    # First-launch language picker -> 中文 (简体)
+        "search",                # Main menu (now in Chinese) -> 搜索论文
+        "microprotein",          # query
+        "",                      # author
+        "now",                   # fast path
+        "back",                  # back to main menu
+        "language",              # switch language from main menu
+        "en",                    # switch back to English
+        "exit",
+    ])
+    InteractiveSession(prompter=prompter).run()
+    out = capsys.readouterr().out
+
+    # First prompt was the bilingual language selector
+    assert prompter.prompts[0] == ("select", "Select language / 选择语言:")
+    # Main menu appeared in Chinese right after picking zh
+    assert any("你想做什么" in msg for _, msg in prompter.prompts)
+    # Chinese search output was rendered
+    assert "引用" in out
+    # Switching to English persisted RESEARCHLIB_LANG=en
+    env_text = (tmp_path / "first_launch" / ".env").read_text(encoding="utf-8")
+    assert "RESEARCHLIB_LANG=en" in env_text
+    assert "Goodbye." in out
+
+
+def test_interactive_explicit_lang_skips_picker(monkeypatch, tmp_path, capsys):
+    from researchlib import i18n
+
+    monkeypatch.setenv("RESEARCHLIB_CONFIG_DIR", str(tmp_path / "explicit_lang"))
+    monkeypatch.delenv("RESEARCHLIB_LANG", raising=False)
+    i18n.reset_lang()
+
+    prompter = ScriptedPrompter(["exit"])
+    InteractiveSession(prompter=prompter, lang="zh").run()
+    out = capsys.readouterr().out
+
+    assert all("Select language" not in msg for _, msg in prompter.prompts)
+    assert "再见。" in out
+
 
