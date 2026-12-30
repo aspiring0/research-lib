@@ -68,12 +68,39 @@ def test_pubmed_multisection_xml(http_settings):
 
 def test_crossref_venue_incremental_filter(http_settings):
     def handler(request):
+        assert request.url.path == "/works"
+        assert "issn:1367-4811" in request.url.params["filter"]
         assert "from-index-date:2026-11-10" in request.url.params["filter"]
         return httpx.Response(200, json={"message": {"items": [], "next-cursor": None}}, request=request)
     page = CrossrefProvider(client(http_settings, handler)).track_venue(
         "1367-4811", "2026-11-01", "2026-11-12", from_index_date="2026-11-10"
     )
     assert page.done
+
+
+def test_crossref_track_venue_uses_works_endpoint_with_multi_issn_filter(http_settings):
+    """Regression: Cell's electronic ISSN 1097-4172 404s on /journals/{issn}/works; use /works?filter=issn:..."""
+    seen: list[tuple[str, dict[str, str]]] = []
+
+    def handler(request):
+        seen.append((request.url.path, dict(request.url.params)))
+        return httpx.Response(200, json={"message": {"items": [], "total-results": 0}}, request=request)
+
+    http = client(http_settings, handler)
+    try:
+        page = CrossrefProvider(http, 20).track_venue(
+            ["0092-8674", "1097-4172"], "2026-12-24", "2026-12-30"
+        )
+    finally:
+        http.close()
+
+    assert page.done
+    assert len(seen) == 1
+    path, params = seen[0]
+    assert path == "/works"
+    assert "issn:0092-8674" in params["filter"]
+    assert "issn:1097-4172" in params["filter"]
+    assert params["sort"] == "published" and params["order"] == "desc" and params["offset"] == "0"
 
 
 def test_arxiv_version_and_published_doi(http_settings):

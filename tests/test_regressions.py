@@ -284,14 +284,17 @@ def test_crossref_track_venue_sorts_newest_and_filters_articles():
     seen = []
 
     def handler(req):
-        seen.append(dict(req.url.params))
+        seen.append((req.url.path, dict(req.url.params)))
         return httpx.Response(200, json={"message": {"items": [], "next-cursor": None}}, request=req)
 
     http = HTTPClient(HTTPSettings(), transport=httpx.MockTransport(handler))
     CrossrefProvider(http).track_venue("1367-4811", "2026-11-01", "2026-11-12", query="protein")
-    assert seen[0]["sort"] == "published" and seen[0]["order"] == "desc"
-    assert "type:journal-article" in seen[0]["filter"]
-    assert seen[0]["query.bibliographic"] == "protein"
+    path, params = seen[0]
+    assert path == "/works"
+    assert params["sort"] == "published" and params["order"] == "desc"
+    assert "issn:1367-4811" in params["filter"]
+    assert "type:journal-article" in params["filter"]
+    assert params["query.bibliographic"] == "protein"
     http.close()
 
 

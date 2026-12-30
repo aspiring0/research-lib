@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from typing import Any
 from urllib.parse import quote
 
@@ -119,7 +120,7 @@ class CrossrefProvider(Provider):
 
     def track_venue(
         self,
-        issn: str,
+        issn: str | Sequence[str],
         start_date: str,
         end_date: str,
         *,
@@ -130,12 +131,21 @@ class CrossrefProvider(Provider):
         scope: str = "title_abstract",
         article_types: str = "articles",
     ) -> DiscoveryPage:
-        clauses = [f"from-pub-date:{start_date}", f"until-pub-date:{end_date}"]
+        raw_issns = [issn] if isinstance(issn, str) else list(issn)
+        issns = list(dict.fromkeys(code.strip() for code in raw_issns if code and code.strip()))
+        if not issns:
+            raise ValueError("at least one ISSN is required")
+        # Query /works with repeated issn: filters (OR semantics) instead of /journals/{issn}/works,
+        # which 404s for valid online/print ISSNs a publisher did not register under /journals.
+        clauses = [
+            *(f"issn:{code}" for code in issns),
+            f"from-pub-date:{start_date}",
+            f"until-pub-date:{end_date}",
+        ]
         if article_types == "articles":
             clauses.append("type:journal-article")
         if from_index_date:
             clauses.append(f"from-index-date:{from_index_date}")
-        endpoint = f"https://api.crossref.org/journals/{quote(issn, safe='')}/works"
         effective_rows = min(rows or self.per_page, 1000)
         offset = int(cursor or 0)
         # Crossref rejects combining `cursor=*` with `sort=published`
@@ -152,7 +162,7 @@ class CrossrefProvider(Provider):
             query_param = "query.title" if scope == "title" else "query.bibliographic"
             params[query_param] = plain_query(query)
         message = self.http.get(
-            self.name, endpoint, params=params, headers=self._headers(), min_interval=0.05
+            self.name, self.url, params=params, headers=self._headers(), min_interval=0.05
         ).json()["message"]
         items = message.get("items", [])
         records = [self._parse(item, index + 1) for index, item in enumerate(items)]
@@ -162,7 +172,7 @@ class CrossrefProvider(Provider):
         if isinstance(total, int) and next_offset >= total:
             has_more_offset = False
         next_cursor = str(next_offset) if has_more_offset else None
-        actual = f"ISSN:{issn} FILTER:{','.join(clauses)}"
+        actual = f"ISSN:{'|'.join(issns)} FILTER:{','.join(clauses)}"
         return DiscoveryPage(
             records=records,
             next_cursor=next_cursor,

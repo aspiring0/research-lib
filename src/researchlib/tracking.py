@@ -219,33 +219,28 @@ class RealtimeTracker:
         # Supplement with Crossref when tracking a focused set of venues (freshest DOI registrations)
         # or as a fallback whenever OpenAlex fails.
         if len(selected) <= 5 or not openalex_ok:
-            cr_jobs = [
-                (item, issn)
-                for item in selected
-                for issn in (item.issns if len(selected) <= 2 else [item.issn_online or item.issn_print])
-                if issn
-            ]
+            cr_jobs = [item for item in selected if item.issns]
             per_job_quota = min(max(clamped_limit, 25), 100)
-            emit_progress(on_progress, f"Checking Crossref updates ({len(cr_jobs)} ISSN(s))...")
+            emit_progress(on_progress, f"Checking Crossref updates ({len(cr_jobs)} venue(s))...")
             cr_done = 0
             with ThreadPoolExecutor(max_workers=min(len(cr_jobs), 8) or 1) as executor:
                 futures = {
                     executor.submit(
                         self._crossref_venue_job,
                         item,
-                        issn,
+                        item.issns,
                         start,
                         end,
                         per_job_quota,
                         query=query,
                         scope=effective_scope,
                         article_types=article_types,
-                    ): (item, issn)
-                    for item, issn in cr_jobs
+                    ): item
+                    for item in cr_jobs
                 }
                 for future in as_completed(futures):
-                    item, issn = futures[future]
-                    key = f"crossref:{item.slug}:{issn}"
+                    item = futures[future]
+                    key = f"crossref:{item.slug}"
                     cr_done += 1
                     try:
                         found, more = future.result()
@@ -277,7 +272,7 @@ class RealtimeTracker:
     def _crossref_venue_job(
         self,
         venue: Venue,
-        issn: str,
+        issns: list[str],
         start: str,
         end: str,
         quota: int,
@@ -292,7 +287,7 @@ class RealtimeTracker:
         cursor = None
         for _ in range(min(venue.fetch.max_pages, self.settings.tracking.max_pages_per_source)):
             page = provider.track_venue(
-                issn,
+                issns,
                 start,
                 end,
                 cursor=cursor,

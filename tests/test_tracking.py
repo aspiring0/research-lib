@@ -29,12 +29,12 @@ def test_venue_tracking_batches_openalex_and_supplements_crossref(monkeypatch, h
         oa_calls.append((issns, start_date, end_date, kwargs))
         return [PaperRecord(title="Tracked OA", doi="10.1/x", published_date="2026-11-11", journal="Bioinformatics", source="openalex", citation_count=5)], 1
 
-    def cr_track(self, issn, start_date, end_date, **kwargs):
-        cr_calls.append((issn, kwargs))
+    def cr_track(self, issns, start_date, end_date, **kwargs):
+        cr_calls.append((issns, kwargs))
         return DiscoveryPage(
             records=[PaperRecord(title="Tracked OA", doi="10.1/x", published_date="2026-11-11", journal="Bioinformatics", source="crossref")],
             done=True,
-            actual_query=issn,
+            actual_query=",".join(issns) if not isinstance(issns, str) else issns,
         )
 
     monkeypatch.setattr(OpenAlexProvider, "track_venues", oa_track)
@@ -50,7 +50,35 @@ def test_venue_tracking_batches_openalex_and_supplements_crossref(monkeypatch, h
         assert result.unique_candidates == 1
         assert result.results[0].citation_count == 5
         assert oa_calls[0][3]["query"] == "protein"
-        assert len(cr_calls) == 2  # print + online ISSNs for focused single venue
+        assert len(cr_calls) == 1  # single multi-ISSN Crossref request per venue
+        assert cr_calls[0][0] == ["1367-4803", "1367-4811"]
+    finally:
+        http.close()
+
+
+def test_venue_tracking_passes_all_issns_per_venue_even_for_three_or_more_venues(monkeypatch, http_settings):
+    """Regression: tracking 3-5 venues including Cell must not drop Cell's print ISSN 0092-8674."""
+    cr_calls: list[list[str]] = []
+
+    def oa_track(self, issns, start_date, end_date, **kwargs):
+        return [], 0
+
+    def cr_track(self, issns, start_date, end_date, **kwargs):
+        cr_calls.append(list(issns) if not isinstance(issns, str) else [issns])
+        return DiscoveryPage(records=[], done=True, actual_query="")
+
+    monkeypatch.setattr(OpenAlexProvider, "track_venues", oa_track)
+    monkeypatch.setattr(CrossrefProvider, "track_venue", cr_track)
+    http = _offline_http(http_settings)
+    try:
+        tracker = RealtimeTracker(http, load_settings())
+        result = tracker.track_venues(
+            days=7, venues=["nature", "science", "cell"], limit=10, today=date(2026, 12, 30)
+        )
+        assert result.status == "ok"
+        assert result.failures == {}
+        assert len(cr_calls) == 3
+        assert ["0092-8674", "1097-4172"] in cr_calls
     finally:
         http.close()
 
